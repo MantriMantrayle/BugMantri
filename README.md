@@ -30,7 +30,7 @@ No terminal commands for you to paste: every probe is a real `curl` / `openssl` 
 - **Multi-user**: every registered account gets its own dashboard, audits, findings, assets, schedules, wallet and settings — and connects its own LLM provider key. Provider presets: TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, Ollama, custom.
 - **Egress proxy** support (`http://` or `socks5://`) for changing the scan IP — configurable globally in Settings or per audit.
 - **Virtual wallet**: simulated credit ledger, no payment integration.
-- **Auth**: email+password accounts or one-click demo sign-in; sessions signed with HMAC.
+- **Auth**: email+password accounts with admin-approved signups, strong password rules (8+ characters, letters + numbers), login brute-force rate limiting and HMAC-signed sessions.
 
 ## Quick start (local)
 
@@ -48,7 +48,7 @@ npm run build
 npm run start        # uses PORT env var, default 3000
 ```
 
-Open the site → **Continue as demo** (or create an account) → **New audit**.
+Open the site → **Create an account** (new accounts wait for admin approval) or sign in → **New audit**.
 
 ### Try it against the bundled vulnerable lab
 
@@ -190,7 +190,7 @@ render.yaml          Render blueprint
 
 | Endpoint | Description |
 |---|---|
-| `POST /api/auth/register|login|demo|logout`, `GET /api/auth/me` | accounts & sessions |
+| `POST /api/auth/register|login|logout`, `GET /api/auth/me` | accounts & sessions |
 | `GET/POST /api/audits` | list / create (+`start`) audit |
 | `GET/POST /api/audits/[id]` | detail (audit, findings, assets, logs) / `start`, `stop`, `delete` |
 | `GET /api/audits/[id]/stream` | SSE: logs, findings, audit updates, done |

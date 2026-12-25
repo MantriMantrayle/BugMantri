@@ -3,12 +3,12 @@ import type { User } from './types';
 
 /**
  * Legacy records (created before multi-user support) have no userId field.
- * They belong to the original workspace owner: the demo account if present, otherwise the first user.
+ * They belong to the original workspace owner: the first account created
+ * (the main admin on a fresh database).
  */
 function pickLegacyOwner(users: User[]): string | null {
   if (!users || users.length === 0) return null;
-  const demo = users.find((u) => u.email === 'demo@bugmantri.local');
-  return (demo || users[0]).id;
+  return users[0].id;
 }
 
 // Synchronous variant backed by the users snapshot loaded during session lookup.

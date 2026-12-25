@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Bug, Loader2, Sparkles } from 'lucide-react';
+import { Bug, Eye, EyeOff, Loader2 } from 'lucide-react';
 
 export default function LoginForm() {
   const router = useRouter();
@@ -11,15 +11,22 @@ export default function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState<'form' | 'demo' | null>(null);
+  const [busy, setBusy] = useState(false);
   const [pendingMsg, setPendingMsg] = useState('');
+
+  const switchMode = (next: 'login' | 'register') => {
+    setMode(next);
+    setError('');
+    setPendingMsg('');
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setPendingMsg('');
-    setBusy('form');
+    setBusy(true);
     try {
       const res = await fetch(`/api/auth/${mode}`, {
         method: 'POST',
@@ -30,32 +37,18 @@ export default function LoginForm() {
       if (!res.ok) throw new Error(data.error || 'Something went wrong');
       if (data.pending) {
         setPendingMsg(
-          'Account created! Your access is waiting for approval from the administrator (thakurshivam2307@gmail.com). You can sign in as soon as it is approved.'
+          'Account created. Your access is waiting for approval from the administrator (thakurshivam2307@gmail.com) — you can sign in as soon as it is approved.'
         );
         setMode('login');
         setPassword('');
-        setBusy(null);
+        setBusy(false);
         return;
       }
       router.push('/overview');
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
-      setBusy(null);
-    }
-  };
-
-  const demo = async () => {
-    setError('');
-    setBusy('demo');
-    try {
-      const res = await fetch('/api/auth/demo', { method: 'POST' });
-      if (!res.ok) throw new Error('Demo sign-in failed');
-      router.push('/overview');
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo sign-in failed');
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -71,7 +64,9 @@ export default function LoginForm() {
 
         <div className="auth-card">
           <div>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>{mode === 'login' ? 'Welcome back' : 'Create your account'}</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>
+              {mode === 'login' ? 'Welcome back' : 'Create your account'}
+            </div>
             <div className="faint small" style={{ marginTop: 4 }}>
               {mode === 'login' ? 'Sign in to run and review audits.' : 'One account for your BugMantri workspace.'}
             </div>
@@ -97,13 +92,25 @@ export default function LoginForm() {
           <form onSubmit={submit} className="col" style={{ gap: 12 }}>
             {mode === 'register' && (
               <div className="field">
-                <label className="label">Name</label>
-                <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Shivam" autoComplete="name" />
+                <label className="label" htmlFor="auth-name">
+                  Name
+                </label>
+                <input
+                  id="auth-name"
+                  className="input"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Your name"
+                  autoComplete="name"
+                />
               </div>
             )}
             <div className="field">
-              <label className="label">Email</label>
+              <label className="label" htmlFor="auth-email">
+                Email
+              </label>
               <input
+                id="auth-email"
                 className="input"
                 type="email"
                 required
@@ -114,17 +121,46 @@ export default function LoginForm() {
               />
             </div>
             <div className="field">
-              <label className="label">Password</label>
-              <input
-                className="input"
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              />
+              <label className="label" htmlFor="auth-password">
+                Password
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  id="auth-password"
+                  className="input"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={mode === 'register' ? 8 : undefined}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'register' ? 'At least 8 characters, letters + numbers' : 'Your password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  style={{ paddingRight: 38, width: '100%' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'none',
+                    border: 'none',
+                    padding: 6,
+                    color: 'var(--text-3)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                  }}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+              {mode === 'register' && (
+                <span className="hint">At least 8 characters, including a letter and a number.</span>
+              )}
             </div>
 
             {error && (
@@ -133,8 +169,13 @@ export default function LoginForm() {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" style={{ justifyContent: 'center', padding: '10px 14px' }} disabled={busy !== null}>
-              {busy === 'form' && <Loader2 size={14} className="spin" />}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ justifyContent: 'center', padding: '10px 14px' }}
+              disabled={busy}
+            >
+              {busy && <Loader2 size={14} className="spin" />}
               {mode === 'login' ? 'Sign in' : 'Create account'}
             </button>
             {mode === 'register' && (
@@ -144,29 +185,28 @@ export default function LoginForm() {
             )}
           </form>
 
-          <div className="row" style={{ gap: 10 }}>
-            <div className="divider grow" />
-            <span className="faint small">or</span>
-            <div className="divider grow" />
-          </div>
-
-          <button type="button" className="btn" style={{ justifyContent: 'center', padding: '10px 14px' }} onClick={demo} disabled={busy !== null}>
-            {busy === 'demo' ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-            Continue as demo
-          </button>
-
           <div className="center small muted" style={{ gap: 6 }}>
             {mode === 'login' ? (
               <>
                 New here?{' '}
-                <button type="button" className="link" style={{ background: 'none', border: 'none', padding: 0 }} onClick={() => setMode('register')}>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ background: 'none', border: 'none', padding: 0 }}
+                  onClick={() => switchMode('register')}
+                >
                   Create an account
                 </button>
               </>
             ) : (
               <>
                 Already have an account?{' '}
-                <button type="button" className="link" style={{ background: 'none', border: 'none', padding: 0 }} onClick={() => setMode('login')}>
+                <button
+                  type="button"
+                  className="link"
+                  style={{ background: 'none', border: 'none', padding: 0 }}
+                  onClick={() => switchMode('login')}
+                >
                   Sign in
                 </button>
               </>

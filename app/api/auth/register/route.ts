@@ -14,8 +14,14 @@ export async function POST(req: NextRequest) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return Response.json({ error: 'Enter a valid email address' }, { status: 400 });
   }
-  if (password.length < 6) {
-    return Response.json({ error: 'Password must be at least 6 characters' }, { status: 400 });
+  if (password.length < 8) {
+    return Response.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
+  }
+  if (password.length > 200) {
+    return Response.json({ error: 'Password must be at most 200 characters' }, { status: 400 });
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return Response.json({ error: 'Password must include at least one letter and one number' }, { status: 400 });
   }
   const users = await store.all<User>('users');
   if (users.some((u) => u.email === email)) {
