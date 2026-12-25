@@ -13,6 +13,7 @@ export const PROGRAM_SOURCES = [
   { id: 'bugbounty.fyi', name: 'bugbounty.fyi', note: 'Live change feed: scope added/removed across 21k+ programs incl. self-hosted.' },
   { id: 'disclose.io', name: 'disclose.io (diodb)', note: 'Vulnerability disclosure policies (VDP) database.' },
   { id: 'bugbountydirectory', name: 'bugbountydirectory.com', note: 'Directory of public programs and responsible disclosures.' },
+  { id: 'bounty-targets', name: 'bounty-targets-data', note: 'Fallback source (arkadiyt/bounty-targets-data) for HackerOne, Bugcrowd, Intigriti, YesWeHack when bountyindex.in rejects the server IP.' },
   { id: 'securitytxt', name: 'Self-hosted security.txt', note: 'Your watched domains — RFC 9116 security.txt / policy pages.' },
 ];
 
@@ -407,6 +408,53 @@ async function syncBugbountyDirectory(state: SyncState): Promise<{ result: SyncR
   return { result: { ...result, ms: Date.now() - started }, events: newEvents };
 }
 
+async function syncBountyTargets(state: SyncState): Promise<{ result: SyncResult; events: ProgramEvent[] }> {
+  const started = Date.now();
+  const incoming: Program[] = [];
+  const specs: [string, string][] = [
+    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/bugcrowd_data.json', 'bugcrowd'],
+    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/intigriti_data.json', 'intigriti'],
+    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/yeswehack_data.json', 'yeswehack'],
+    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/hackerone_data.json', 'hackerone'],
+  ];
+  let platformsOk = 0;
+  for (const [url, platform] of specs) {
+    try {
+      const txt = await fetchText(url, 60000);
+      const arr = JSON.parse(txt) as Record<string, unknown>[];
+      if (!Array.isArray(arr)) continue;
+      platformsOk++;
+      for (const r of arr) {
+        const name = String(r.name || r.handle || '').trim();
+        const slug = String(r.handle || r.id || slugify(name));
+        if (!name || !slug) continue;
+        const u = typeof r.url === 'string' && r.url ? r.url : platform === 'hackerone' && r.handle ? `https://hackerone.com/${r.handle}` : undefined;
+        const bounty = Boolean(r.offers_bounties ?? r.offersBounty ?? r.offers_bounty ?? r.max_payout ?? r.maxBounty);
+        const status = String(r.submission_state || r.status || (r.disabled ? 'disabled' : 'open'));
+        incoming.push({
+          id: `btd:${platform}:${slug}`,
+          source: 'bounty-targets',
+          platform,
+          slug,
+          name,
+          url: u,
+          kind: 'program',
+          bounty,
+          status,
+          hash: hashOf([name, u, bounty, status]),
+          firstSeenAt: '',
+          lastSeenAt: '',
+        });
+      }
+    } catch {
+      /* skip this platform, keep the others */
+    }
+  }
+  if (incoming.length === 0) throw new Error('no platform data reachable');
+  const { result, newEvents } = await mergePrograms('bounty-targets', incoming, state);
+  return { result: { ...result, ms: Date.now() - started }, events: newEvents };
+}
+
 // ---------- self-hosted security.txt watches ----------
 
 function parseSecurityTxt(text: string): { contact?: string; policy?: string } {
@@ -556,15 +604,37 @@ export async function syncAllPrograms(): Promise<{ results: SyncResult[]; lastSy
       { id: 'bugbountydirectory', run: syncBugbountyDirectory },
       { id: 'bugbounty.fyi', run: syncBugbountyFyi },
     ];
+    let bountyIndexOk = false;
     for (const a of adapters) {
       const started = Date.now();
       try {
         const { result, events } = await a.run(state);
         await appendEvents(events);
         results.push(result);
+        if (a.id === 'bountyindex' && result.ok) bountyIndexOk = true;
       } catch (err) {
         results.push({
           source: a.id,
+          ok: false,
+          count: 0,
+          added: 0,
+          removed: 0,
+          updated: 0,
+          error: err instanceof Error ? err.message.slice(0, 200) : String(err),
+          ms: Date.now() - started,
+        });
+      }
+    }
+    // bountyindex.in rejects some datacenter IPs (403) — fall back to the raw bounty-targets-data repo
+    if (!bountyIndexOk) {
+      const started = Date.now();
+      try {
+        const { result, events } = await syncBountyTargets(state);
+        await appendEvents(events);
+        results.push(result);
+      } catch (err) {
+        results.push({
+          source: 'bounty-targets',
           ok: false,
           count: 0,
           added: 0,
