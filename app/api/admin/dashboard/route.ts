@@ -8,6 +8,7 @@ import type {
   Audit,
   Finding,
   HermesTask,
+  PasswordReset,
   User,
   UserFile,
 } from '@/lib/types';
@@ -44,13 +45,14 @@ export async function GET(req: NextRequest) {
   if (!isAdmin(g.user)) return Response.json({ error: 'Admin access only' }, { status: 403 });
 
   const filterUser = req.nextUrl.searchParams.get('userId') || '';
-  const [users, events, audits, findings, files, hermes] = await Promise.all([
+  const [users, events, audits, findings, files, hermes, resets] = await Promise.all([
     store.all<User>('users'),
     store.all<ActivityEvent>('activity'),
     store.all<Audit>('audits'),
     store.all<Finding>('findings'),
     store.all<UserFile>('files'),
     store.all<HermesTask>('hermes'),
+    store.all<PasswordReset>('password_resets'),
   ]);
 
   const startOfDay = new Date();
@@ -253,8 +255,29 @@ export async function GET(req: NextRequest) {
       };
     });
 
+  const nowMs = Date.now();
+  const resetRequests = resets
+    .filter((r) => !r.usedAt && !r.cancelledAt && new Date(r.expiresAt).getTime() > nowMs && (!filterUser || r.userId === filterUser))
+    .sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)))
+    .slice(0, 60)
+    .map((r) => {
+      const u = userMap.get(r.userId);
+      return {
+        id: r.id,
+        userId: r.userId,
+        email: r.email || u?.email,
+        name: r.name || u?.name,
+        token: r.token,
+        requestedAt: r.requestedAt,
+        expiresAt: r.expiresAt,
+        ip: r.ip,
+        device: r.device,
+      };
+    });
+
   return Response.json({
     fetchedAt: new Date().toISOString(),
+    resetRequests,
     totals: {
       users: users.length,
       activeUsers: users.filter((u) => (u.status || 'active') === 'active').length,

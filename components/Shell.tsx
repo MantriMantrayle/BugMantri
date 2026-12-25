@@ -26,6 +26,7 @@ import {
   Users,
   Bot,
   Cpu,
+  Library,
 } from 'lucide-react';
 
 const SECTIONS = [
@@ -57,6 +58,7 @@ const SECTIONS = [
       { href: '/programs', label: 'Program Monitor', icon: Radar },
       { href: '/arsenal', label: 'Arsenal & Knowledge', icon: BookOpen },
       { href: '/agents', label: 'AI & Agents', icon: Cpu },
+      { href: '/resources', label: 'Resources & Labs', icon: Library },
     ],
   },
   {

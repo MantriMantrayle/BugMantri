@@ -11,6 +11,15 @@ export interface HermesTemplate {
 
 export const HERMES_TEMPLATES: HermesTemplate[] = [
   {
+    id: 'find-targets',
+    name: 'New target finder',
+    description: 'Search the Program Monitor catalog for fresh programs and shortlist new authorized targets.',
+    goal: 'Use find_targets to search the bug-bounty program catalog for programs matching fintech or payments. Pick the 5 most promising programs, explain why each fits (platform, bounty range, in-scope target count), save the shortlist with remember, and finish with the shortlist including program URLs.',
+    tools: ['find_targets', 'remember', 'finish'],
+    maxSteps: 4,
+    intervalMinutes: null,
+  },
+  {
     id: 'target-watch',
     name: 'Target change watcher',
     description: 'Periodically fetch a target, fingerprint headers/status and report changes.',

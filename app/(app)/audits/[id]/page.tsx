@@ -51,6 +51,8 @@ export default function AuditDetailPage() {
   const [files, setFiles] = useState<UserFile[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
   const [fileMsg, setFileMsg] = useState('');
+  const [revAllBusy, setRevAllBusy] = useState(false);
+  const [revAllMsg, setRevAllMsg] = useState('');
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/audits/${id}`);
@@ -113,6 +115,38 @@ export default function AuditDetailPage() {
     a.download = `${(audit?.name || 'bugmantri-report').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()}-report.md`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const reverifyAll = async () => {
+    const targets = findings.filter((f) => f.url && /^https?:\/\//i.test(f.url)).slice(0, 10);
+    if (targets.length === 0) {
+      setRevAllMsg('No findings carry a URL to re-check.');
+      return;
+    }
+    setRevAllBusy(true);
+    setRevAllMsg('');
+    let confirmed = 0;
+    let inconclusive = 0;
+    for (const f of targets) {
+      try {
+        const res = await fetch(`/api/findings/${f.id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'reverify' }),
+        });
+        const d = await res.json();
+        if (res.ok && d.finding) {
+          const updated = d.finding as Finding;
+          setFindings((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+          if (updated.reverify?.ok) confirmed++;
+          else inconclusive++;
+        }
+      } catch {
+        inconclusive++;
+      }
+    }
+    setRevAllBusy(false);
+    setRevAllMsg(`Re-verified ${targets.length} finding(s): ${confirmed} confirmed, ${inconclusive} inconclusive.`);
   };
 
   const uploadAuditFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -379,11 +413,15 @@ export default function AuditDetailPage() {
               <ShieldAlert size={15} color="#ff8a3d" />
               <div>
                 <div className="card-title">Findings ({findings.length})</div>
-                <div className="card-sub">Click a finding for evidence, duplicate check and AI verification.</div>
+                <div className="card-sub">Click a finding for evidence, duplicate check, AI verification and automatic re-verification.</div>
               </div>
             </div>
+            <button type="button" className="btn btn-sm" onClick={reverifyAll} disabled={revAllBusy || findings.length === 0}>
+              {revAllBusy ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />} Re-verify all
+            </button>
           </div>
           <div className="card-body" style={{ padding: '8px 0 0' }}>
+            {revAllMsg && <div className="small" style={{ padding: '0 14px 8px', color: 'var(--text-3)' }}>{revAllMsg}</div>}
             {findings.length === 0 ? (
               <Empty
                 title={running ? 'No findings yet' : 'No findings recorded'}
@@ -426,6 +464,11 @@ export default function AuditDetailPage() {
                           <td>
                             <div className="row wrap" style={{ gap: 4 }}>
                               {f.ai && <span className="badge badge-purple">AI: {f.ai.verdict}</span>}
+                              {f.reverify && (
+                                <span className={`badge ${f.reverify.ok ? 'badge-ok' : 'badge-warn'}`} title={f.reverify.note}>
+                                  {f.reverify.ok ? 're-verified' : 're-check inconclusive'}
+                                </span>
+                              )}
                               {f.duplicate?.local && <span className="badge badge-warn">seen before</span>}
                               {f.duplicate && !f.duplicate.local && f.duplicate.matches.length > 0 && (
                                 <span className="badge badge-warn">{f.duplicate.matches.length} refs</span>
@@ -471,6 +514,9 @@ export default function AuditDetailPage() {
                   <button type="button" className="btn btn-sm" onClick={downloadReport}>
                     <Download size={12} /> .md
                   </button>
+                  <a className="btn btn-sm" href={`/api/audits/${audit.id}/report/pdf`} title="Download the report as a PDF file">
+                    <Download size={12} /> PDF
+                  </a>
                 </>
               )}
             </div>

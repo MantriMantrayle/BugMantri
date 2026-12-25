@@ -161,6 +161,13 @@ export default function LoginForm() {
               {mode === 'register' && (
                 <span className="hint">At least 8 characters, including a letter and a number.</span>
               )}
+              {mode === 'login' && (
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <Link href="/forgot-password" className="link small">
+                    Forgot password?
+                  </Link>
+                </div>
+              )}
             </div>
 
             {error && (

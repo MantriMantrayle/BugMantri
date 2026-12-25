@@ -19,6 +19,7 @@ function NewAuditPageInner() {
   const [scope, setScope] = useState<ScopeConfig | null>(null);
   const [useAi, setUseAi] = useState(true);
   const [aiReady, setAiReady] = useState(false);
+  const [aiModels, setAiModels] = useState<string[]>([]);
   const [analysing, setAnalysing] = useState(false);
   const [scopeError, setScopeError] = useState('');
   const [newIn, setNewIn] = useState('');
@@ -42,7 +43,17 @@ function NewAuditPageInner() {
   useEffect(() => {
     fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setAiReady(Boolean(d?.settings?.llm?.apiKey)))
+      .then((d) => {
+        const s = d?.settings;
+        if (!s) return;
+        const list: string[] = [];
+        if (s.llm?.apiKey && s.llm?.model) list.push(s.llm.model);
+        for (const p of s.providers || []) {
+          if (p.enabled !== false && p.apiKey && p.baseUrl && p.model && !list.includes(p.model)) list.push(p.model);
+        }
+        setAiModels(list);
+        setAiReady(list.length > 0);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -186,6 +197,16 @@ function NewAuditPageInner() {
       <div className="page-content" style={{ maxWidth: 980 }}>
         <form onSubmit={submit} className="col" style={{ gap: 16 }}>
           {error && <Notice kind="error">{error}</Notice>}
+          {!aiReady && (
+            <Notice kind="warn">
+              No AI provider is configured yet — deterministic modules (recon, headers, CORS, XSS, SQLi, IDOR, CAPTCHA, …), the graph and the report template still
+              run. To enable the AI exploitation agent, triage and AI report writer, add a provider in{' '}
+              <Link href="/settings" className="link">
+                Settings → AI provider
+              </Link>{' '}
+              (TokenRouter, FreeModel, OpenRouter, Groq, Gemini or any OpenAI-compatible base URL) and press <strong>Test connection</strong>.
+            </Notice>
+          )}
 
           <div className="card">
             <div className="card-head">
@@ -256,7 +277,7 @@ function NewAuditPageInner() {
                 </button>
                 <label className="checkbox-row">
                   <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
-                  Use AI ({aiReady ? 'key configured' : 'no key — heuristics only'})
+                  Use AI ({aiReady ? `provider ready (${aiModels.length} model${aiModels.length === 1 ? '' : 's'})` : 'no provider — deterministic only'})
                 </label>
                 {scope && (
                   <span className="faint small">

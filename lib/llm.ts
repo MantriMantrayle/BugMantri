@@ -51,6 +51,20 @@ export async function llmConfigured(userId?: string): Promise<boolean> {
   return buildCandidates(s).length > 0;
 }
 
+// Test one provider configuration directly (Settings → model chain “Test” buttons).
+export async function testCandidate(p: { baseUrl: string; apiKey: string; model: string }): Promise<LlmResult> {
+  const candidate: Candidate = { id: 'test', label: 'test', baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model };
+  const noop = async () => undefined;
+  return attemptCandidate(
+    candidate,
+    'connection-test',
+    [{ role: 'user', content: 'Reply with exactly: ok' }],
+    { maxTokens: 200, timeoutMs: 45_000 },
+    noop,
+    2000
+  );
+}
+
 export async function llmStatus(userId?: string): Promise<{ configured: boolean; models: string[] }> {
   const s = await getSettings(userId);
   const list = buildCandidates(s);

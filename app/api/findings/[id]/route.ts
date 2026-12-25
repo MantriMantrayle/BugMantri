@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import * as store from '@/lib/store';
 import { guard, readJson } from '@/lib/api';
 import { checkDuplicate } from '@/lib/engine/duplicate';
+import { reverifyFinding } from '@/lib/engine/reverify';
 import { triageFindingAI, llmConfigured } from '@/lib/llm';
 import { getSettings } from '@/lib/settings';
 import { nowIso } from '@/lib/helpers';
@@ -33,6 +34,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (body.action === 'duplicate-check') {
     const dup = await checkDuplicate(finding, audit);
     const updated = await store.update<Finding>('findings', id, { duplicate: dup });
+    return Response.json({ finding: updated });
+  }
+
+  if (body.action === 'reverify') {
+    const rev = await reverifyFinding(finding, audit);
+    const updated = await store.update<Finding>('findings', id, { reverify: rev });
     return Response.json({ finding: updated });
   }
 

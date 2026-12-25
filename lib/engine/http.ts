@@ -1,5 +1,7 @@
 import { execCmd, shellQuote } from './exec';
 import { isBlockedResponse, maskProxy, ProxyRotator } from './proxy';
+import { isHostInScope } from '../scope';
+import type { ScopeConfig } from '../types';
 
 export interface HttpResult {
   url: string;
@@ -86,6 +88,7 @@ export class HttpClient {
   private userAgent: string;
   private signal?: AbortSignal;
   private rotator?: ProxyRotator;
+  private scope?: ScopeConfig;
 
   constructor(opts: {
     log: CmdLogger;
@@ -94,6 +97,7 @@ export class HttpClient {
     signal?: AbortSignal;
     maxRequests?: number;
     rotator?: ProxyRotator;
+    scope?: ScopeConfig;
   }) {
     this.log = opts.log;
     this.proxyUrl = opts.proxyUrl;
@@ -101,6 +105,7 @@ export class HttpClient {
     this.signal = opts.signal;
     this.maxRequests = opts.maxRequests ?? 300;
     this.rotator = opts.rotator;
+    this.scope = opts.scope;
   }
 
   /** Proxy that the next request would use (for helper code such as the IDOR tester). */
@@ -110,6 +115,29 @@ export class HttpClient {
   }
 
   async request(url: string, opts: HttpRequestOptions = {}): Promise<HttpResult> {
+    // Hard scope gate: never send a request to a host that is out of scope.
+    if (this.scope) {
+      let host = '';
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        host = '';
+      }
+      if (!host || !isHostInScope(host, this.scope)) {
+        this.log('info', `Scope guard: skipped out-of-scope request to ${url}`);
+        return {
+          url,
+          status: 0,
+          headers: {},
+          setCookies: [],
+          rawHeaders: '',
+          body: '',
+          ms: 0,
+          cmd: '',
+          error: `Out of scope (${host || 'invalid host'}) — request skipped`,
+        };
+      }
+    }
     if (this.requestCount >= this.maxRequests) {
       return {
         url,

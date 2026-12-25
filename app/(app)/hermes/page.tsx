@@ -12,6 +12,7 @@ type TaskSummary = HermesTask & { stepCount?: number; isRunning?: boolean };
 const TOOL_OPTIONS = [
   { id: 'run', label: 'Shell (sandboxed curl / python / openssl / dig …)' },
   { id: 'http', label: 'HTTP GET' },
+  { id: 'find_targets', label: 'Find targets (program catalog)' },
   { id: 'remember', label: 'Durable memory' },
   { id: 'finish', label: 'Finish' },
 ];
@@ -96,12 +97,6 @@ export default function HermesPage() {
     setIntervalMinutes(tpl.intervalMinutes ? String(tpl.intervalMinutes) : '');
     setError('');
     setMsg(`Template loaded: ${tpl.name}. Edit the example URL(s) to your authorised target before starting.`);
-  };
-
-  const tile = () => {
-    setError('');
-    setMsg('');
-    setBusyId(null);
   };
 
   const create = async () => {

@@ -224,6 +224,26 @@ After each command you will receive its output as the next message. When finishe
       continue;
     }
 
+    // Hard scope guard: every URL contacted by the command must be inside the audit's in-scope list.
+    const urlsInCmd = (cmdRaw.match(/https?:\/\/[^\s'"`]+/gi) || []).map((u) => u.replace(/[),.;]+$/, ''));
+    const outHost = urlsInCmd
+      .map((u) => {
+        try {
+          return new URL(u).hostname;
+        } catch {
+          return '';
+        }
+      })
+      .find((h) => h && !isHostInScope(h, ctx.scope));
+    if (outHost) {
+      ctx.log('ai', `Agent command rejected by scope guard: ${outHost} is out of scope`);
+      messages.push({
+        role: 'user',
+        content: `Command rejected by the scope guard: host "${outHost}" is out of scope. Only contact in-scope hosts: ${ctx.scope.inScope.join(', ') || ctx.targetHost}${ctx.scope.outOfScope.length ? ` (out of scope: ${ctx.scope.outOfScope.join(', ')})` : ''}. Reply with a corrected JSON action.`,
+      });
+      continue;
+    }
+
     ctx.log('cmd', cmdRaw);
     commandCount++;
     const res = await execShell(cmdRaw, { timeoutMs: 30_000, signal: opts.signal });

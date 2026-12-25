@@ -4,7 +4,8 @@ import { guard, readJson } from '@/lib/api';
 import { ADMIN_EMAIL, isAdmin } from '@/lib/auth';
 import { notifyTestEmail } from '@/lib/notify';
 import { logActivity } from '@/lib/activity';
-import type { Audit, Asset, Finding, InferenceLog, Schedule, User } from '@/lib/types';
+import { nowIso } from '@/lib/helpers';
+import type { Audit, Asset, Finding, InferenceLog, PasswordReset, Schedule, User } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,11 +48,17 @@ export async function POST(req: NextRequest) {
   const g = await guard(req);
   if (g.response) return g.response;
   if (!isAdmin(g.user)) return Response.json({ error: 'Admin access only' }, { status: 403 });
-  const body = await readJson<{ action?: string; userId?: string }>(req);
+  const body = await readJson<{ action?: string; userId?: string; resetId?: string }>(req);
   const action = body.action || '';
   if (action === 'test-email') {
     const r = await notifyTestEmail();
     return Response.json({ ok: r.ok, via: r.via, detail: r.detail || '' });
+  }
+  if (action === 'cancel-reset') {
+    const resetId = body.resetId || '';
+    const updated = await store.update<PasswordReset>('password_resets', resetId, { cancelledAt: nowIso() });
+    if (!updated) return Response.json({ error: 'Reset request not found' }, { status: 404 });
+    return Response.json(await overview());
   }
   const users = await store.all<User>('users');
   const target = users.find((u) => u.id === body.userId);

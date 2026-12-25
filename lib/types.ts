@@ -128,6 +128,13 @@ export interface Finding {
     from: string[];
     rule: string;
   };
+  /** Latest automatic re-verification attempt (re-fetched the finding URL and looked for the stored evidence marker). */
+  reverify?: {
+    at: string;
+    ok: boolean;
+    status: number;
+    note: string;
+  };
 }
 
 export interface DuplicateMatch {
@@ -234,7 +241,24 @@ export type ActivityType =
   | 'upload'
   | 'hermes'
   | 'admin_action'
-  | 'feedback';
+  | 'feedback'
+  | 'password_reset_requested'
+  | 'password_reset';
+
+export interface PasswordReset {
+  id: string;
+  userId: string;
+  email: string;
+  name?: string;
+  token: string;
+  requestedAt: string;
+  expiresAt: string;
+  usedAt?: string;
+  cancelledAt?: string;
+  ip?: string;
+  geo?: string;
+  device?: ActivityDevice;
+}
 
 export interface ActivityEvent {
   id: string;

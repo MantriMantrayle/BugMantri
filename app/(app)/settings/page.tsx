@@ -55,6 +55,7 @@ export default function SettingsPage() {
   const [proxyMsg, setProxyMsg] = useState('');
   const [captchaTesting, setCaptchaTesting] = useState(false);
   const [captchaResult, setCaptchaResult] = useState<CaptchaTestResult | null>(null);
+  const [provTests, setProvTests] = useState<Record<string, { state: 'busy' | 'ok' | 'fail'; msg: string }>>({});
 
   useEffect(() => {
     fetch('/api/settings')
@@ -152,6 +153,34 @@ export default function SettingsPage() {
   const removeProvider = (idx: number) => {
     if (!s) return;
     setS({ ...s, providers: (s.providers || []).filter((_, i) => i !== idx) });
+  };
+
+  const testProvider = async (idx: number) => {
+    if (!s) return;
+    const p = (s.providers || [])[idx];
+    if (!p) return;
+    const key = p.id || String(idx);
+    if (!p.baseUrl || !p.apiKey || !p.model) {
+      setProvTests((t) => ({ ...t, [key]: { state: 'fail', msg: 'Fill in Base URL, model and API key first.' } }));
+      return;
+    }
+    setProvTests((t) => ({ ...t, [key]: { state: 'busy', msg: 'Testing…' } }));
+    try {
+      const res = await fetch('/api/settings/test-llm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model }),
+      });
+      const d = await res.json();
+      if (d.ok) setProvTests((t) => ({ ...t, [key]: { state: 'ok', msg: `Connected in ${d.ms}ms — “${d.content}”` } }));
+      else
+        setProvTests((t) => ({
+          ...t,
+          [key]: { state: 'fail', msg: [d.error || 'Connection failed', d.hint].filter(Boolean).join(' — ') },
+        }));
+    } catch (e) {
+      setProvTests((t) => ({ ...t, [key]: { state: 'fail', msg: e instanceof Error ? e.message : 'Test failed' } }));
+    }
   };
 
   const setModelOverride = (role: string, value: string) => {
@@ -372,9 +401,14 @@ export default function SettingsPage() {
                 <div key={p.id} style={{ border: '1px solid var(--border, rgba(255,255,255,0.1))', borderRadius: 10, padding: 12 }} className="col">
                   <div className="row-between" style={{ gap: 8, marginBottom: 8 }}>
                     <span className="badge badge-purple">fallback {idx + 1}</span>
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => removeProvider(idx)}>
-                      Remove
-                    </button>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="btn btn-sm" onClick={() => testProvider(idx)} disabled={provTests[p.id]?.state === 'busy'}>
+                        {provTests[p.id]?.state === 'busy' ? <Loader2 size={12} className="spin" /> : <PlugZap size={12} />} Test
+                      </button>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => removeProvider(idx)}>
+                        Remove
+                      </button>
+                    </div>
                   </div>
                   <div className="form-grid">
                     <div className="field">
@@ -419,6 +453,17 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+                  {provTests[p.id] && (
+                    <div
+                      className="small"
+                      style={{
+                        marginTop: 8,
+                        color: provTests[p.id].state === 'ok' ? '#8fdd9f' : provTests[p.id].state === 'fail' ? '#ff8c90' : 'var(--text-3)',
+                      }}
+                    >
+                      {provTests[p.id].msg}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera, ThumbsUp, ThumbsDown, RefreshCw } from 'lucide-react';
 import type { Finding } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
 import { CopyButton, Notice, SevBadge } from './ui';
@@ -16,7 +16,7 @@ export default function FindingPanel({
   onClose: () => void;
   onUpdate: (f: Finding) => void;
 }) {
-  const [busy, setBusy] = useState<'dup' | 'ai' | null>(null);
+  const [busy, setBusy] = useState<'dup' | 'ai' | 'verify' | null>(null);
   const [error, setError] = useState('');
   const [openEvidence, setOpenEvidence] = useState<number | null>(0);
   const [fbNote, setFbNote] = useState('');
@@ -43,9 +43,9 @@ export default function FindingPanel({
     }
   };
 
-  const act = async (action: 'duplicate-check' | 'triage' | 'status', extra?: Record<string, unknown>) => {
+  const act = async (action: 'duplicate-check' | 'triage' | 'status' | 'reverify', extra?: Record<string, unknown>) => {
     setError('');
-    setBusy(action === 'duplicate-check' ? 'dup' : action === 'triage' ? 'ai' : null);
+    setBusy(action === 'duplicate-check' ? 'dup' : action === 'triage' ? 'ai' : action === 'reverify' ? 'verify' : null);
     try {
       const res = await fetch(`/api/findings/${finding.id}`, {
         method: 'POST',
@@ -103,6 +103,16 @@ export default function FindingPanel({
             {busy === 'ai' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
             {finding.ai ? 'Re-verify with AI' : 'Verify with AI'}
           </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => act('reverify')}
+            disabled={busy !== null}
+            title="Re-fetch this finding URL (scope-checked) and look for the stored evidence marker"
+          >
+            {busy === 'verify' ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+            {finding.reverify ? 'Re-verify now' : 'Re-verify evidence'}
+          </button>
           <a
             className="btn btn-sm"
             href={`/api/audits/${finding.auditId}/evidence?findingId=${finding.id}`}
@@ -151,6 +161,27 @@ export default function FindingPanel({
                   {finding.ai.remediation}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {finding.reverify && (
+          <div
+            className="card"
+            style={{
+              borderColor: finding.reverify.ok ? 'rgba(143,221,159,0.3)' : 'rgba(226,181,62,0.3)',
+              background: finding.reverify.ok ? 'rgba(143,221,159,0.05)' : 'rgba(226,181,62,0.05)',
+            }}
+          >
+            <div className="card-body col" style={{ gap: 6 }}>
+              <div className="row-between">
+                <strong style={{ fontSize: 12.5 }}>Evidence re-verification</strong>
+                <span className={`badge ${finding.reverify.ok ? 'badge-ok' : 'badge-warn'}`}>
+                  {finding.reverify.ok ? 'marker still present' : 'inconclusive'}
+                </span>
+              </div>
+              <div className="small" style={{ lineHeight: 1.55 }}>{finding.reverify.note}</div>
+              <div className="faint small">{formatDate(finding.reverify.at)}</div>
             </div>
           </div>
         )}

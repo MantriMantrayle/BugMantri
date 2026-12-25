@@ -9,7 +9,7 @@ import { nowIso, truncate } from '../helpers';
 import { logActivity } from '../activity';
 import type { HermesStep, HermesTask } from '../types';
 
-export const HERMES_TOOLS = ['run', 'http', 'remember', 'finish'] as const;
+export const HERMES_TOOLS = ['run', 'http', 'find_targets', 'remember', 'finish'] as const;
 
 const ALLOWED_HINT = 'curl, python3, python, openssl, dig, nslookup, host, echo, head, wc, grep (pipes allowed; no command substitution; no file writes)';
 
@@ -27,6 +27,7 @@ You work step by step toward the user's goal by choosing exactly ONE tool per tu
 Tools:
 - "run": execute one shell command. Allowed binaries: ${ALLOWED_HINT}. Never use destructive commands, never touch files outside /tmp, never brute-force or DoS.
 - "http": fetch an http(s) URL with GET and read the status + first characters of the response. "input" is the URL.
+- "find_targets": search BugMantri's bug-bounty program catalog (Program Monitor: HackerOne, Bugcrowd, Intigriti, YesWeHack, Immunefi, VDPs…) by keywords or platform and get matching programs with URL, platform, bounty range and in-scope target count. "input" is the search query (e.g. "fintech payments api" or "hackerone"). Use it to discover new authorized targets to test.
 - "remember": save a durable note that future Hermes runs can read. "input" is the note.
 - "finish": end the task. "input" is the final concise result/answer for the user.
 
@@ -90,6 +91,69 @@ async function httpGet(url: string, signal: AbortSignal): Promise<string> {
   } catch (err) {
     return `Request failed: ${err instanceof Error ? err.message : String(err)}`;
   }
+}
+
+interface ProgramRow {
+  name?: string;
+  platform?: string;
+  slug?: string;
+  url?: string;
+  kind?: string;
+  bounty?: boolean;
+  minBounty?: number | null;
+  maxBounty?: number | null;
+  currency?: string;
+  status?: string;
+  targetsInScope?: number;
+  removed?: boolean;
+  lastSeenAt?: string;
+}
+
+// Search the Program Monitor catalog for new targets. Returns a compact table the model can reason about.
+async function searchPrograms(query: string): Promise<string> {
+  let programs: ProgramRow[] = [];
+  try {
+    programs = await store.all<ProgramRow>('programs');
+  } catch {
+    programs = [];
+  }
+  if (!programs.length) {
+    return 'The program catalog is empty. Open Program Monitor in the app and press Sync first, then try find_targets again.';
+  }
+  const terms = String(query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+  const scored = programs
+    .filter((p) => !p.removed)
+    .map((p) => {
+      const hay = `${p.name || ''} ${p.slug || ''} ${p.platform || ''} ${p.url || ''} ${p.kind || ''}`.toLowerCase();
+      let score = 0;
+      for (const t of terms) {
+        if (hay.includes(t)) score += t.length >= 5 ? 3 : 2;
+        else if (terms.length === 1 && t.length >= 4 && hay.includes(t.slice(0, 4))) score += 1;
+      }
+      if (p.bounty) score += 0.5;
+      return { p, score };
+    })
+    .filter((x) => (terms.length ? x.score > 0 : true))
+    .sort((a, b) => b.score - a.score || String(b.p.lastSeenAt || '').localeCompare(String(a.p.lastSeenAt || '')))
+    .slice(0, 10)
+    .map((x) => x.p);
+  if (!scored.length) {
+    return `No programs matched "${query}". The catalog has ${programs.length} programs — try a broader or different keyword (e.g. a sector, platform or product name).`;
+  }
+  const lines = scored.map((p, i) => {
+    const range =
+      p.bounty && (p.minBounty || p.maxBounty)
+        ? `bounty ${p.currency || 'USD'} ${p.minBounty ?? '?'}–${p.maxBounty ?? '?'}`
+        : p.bounty
+          ? 'bounty program'
+          : 'VDP / no bounty listed';
+    const scope = typeof p.targetsInScope === 'number' ? `${p.targetsInScope} in-scope target(s)` : 'scope: see program page';
+    return `${i + 1}. ${p.name || p.slug || 'program'} [${p.platform || 'unknown'}] — ${range} — ${scope} — ${p.url || 'no url'}${p.status ? ` — status: ${p.status}` : ''}`;
+  });
+  return `Program catalog matches for "${query}" (${scored.length} shown of ${programs.length} programs). Always confirm the live program scope page before testing:\n${lines.join('\n')}`;
 }
 
 export class HermesRunner {
@@ -225,6 +289,9 @@ export class HermesRunner {
         } else if (tool === 'http') {
           await pushStep({ at: nowIso(), type: 'tool', tool: 'http', input: input.slice(0, 400), text: `GET ${input.slice(0, 400)}` });
           observation = await httpGet(input, ctrl.signal);
+        } else if (tool === 'find_targets') {
+          await pushStep({ at: nowIso(), type: 'tool', tool: 'find_targets', input: input.slice(0, 200), text: `Search programs: ${input.slice(0, 200)}` });
+          observation = await searchPrograms(input);
         } else if (tool === 'remember') {
           if (input) {
             await store.insert('hermes_memory', {

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  KeyRound,
+  Copy,
   ShieldCheck,
   Check,
   Ban,
@@ -124,8 +126,21 @@ interface HermesRow {
   intervalMinutes?: number | null;
 }
 
+interface ResetRow {
+  id: string;
+  userId: string;
+  email?: string;
+  name?: string;
+  token: string;
+  requestedAt: string;
+  expiresAt: string;
+  ip?: string;
+  device?: ActivityDevice;
+}
+
 interface DashboardData {
   fetchedAt: string;
+  resetRequests: ResetRow[];
   totals: {
     users: number;
     activeUsers: number;
@@ -148,7 +163,7 @@ interface DashboardData {
   hermes: HermesRow[];
 }
 
-type Tab = 'overview' | 'users' | 'requests' | 'audits' | 'documents' | 'hermes';
+type Tab = 'overview' | 'users' | 'requests' | 'resets' | 'audits' | 'documents' | 'hermes';
 
 function fmtSeconds(s: number): string {
   if (!s || s <= 0) return '0s';
@@ -202,6 +217,10 @@ function eventLabel(e: { type: string; path?: string; meta?: Record<string, unkn
       return `Admin ${String(m.action || 'action')} → ${String(m.targetEmail || '')}`;
     case 'feedback':
       return `Feedback on a finding (${m.helpful ? 'confirmed' : 'rejected'})`;
+    case 'password_reset_requested':
+      return 'Requested a password reset';
+    case 'password_reset':
+      return 'Set a new password via reset link';
     default:
       return e.type;
   }
@@ -327,6 +346,27 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const copyResetLink = async (r: ResetRow) => {
+    const link = `${window.location.origin}/reset-password?token=${r.token}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setMsg(`Reset link for ${r.email} copied — send it to the user. It expires ${new Date(r.expiresAt).toLocaleTimeString()}.`);
+    } catch {
+      setMsg(`Reset link: ${link}`);
+    }
+  };
+
+  const cancelReset = async (r: ResetRow) => {
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'cancel-reset', resetId: r.id }),
+    });
+    if (!res.ok) setErr('Could not dismiss the reset request');
+    else setMsg(`Dismissed reset request for ${r.email}.`);
+    await load();
+  };
+
   const deleteFile = async (f: FileRow) => {
     if (!confirm(`Delete "${f.name}" uploaded by ${f.ownerEmail || 'user'}?`)) return;
     const res = await fetch(`/api/files/${f.id}`, { method: 'DELETE' });
@@ -338,6 +378,7 @@ export default function AdminDashboardPage() {
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'users', label: 'Users & activity', count: data?.users.length, icon: Users },
     { id: 'requests', label: 'Access requests', count: data?.totals.pending, icon: UserCheck },
+    { id: 'resets', label: 'Password resets', count: data?.resetRequests?.length, icon: KeyRound },
     { id: 'audits', label: 'Targets & work', count: data?.audits.length, icon: ListChecks },
     { id: 'documents', label: 'Documents', count: data?.files.length, icon: FileText },
     { id: 'hermes', label: 'Hermes tasks', count: data?.hermes.length, icon: Bot },
@@ -706,6 +747,54 @@ export default function AdminDashboardPage() {
                         <button type="button" className="btn btn-sm" onClick={() => setSelectedUserId(r.id)}>
                           <Users size={12} /> Open full dossier
                         </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : tab === 'resets' ? (
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">Password reset requests ({(data.resetRequests || []).length})</div>
+                <div className="card-sub">
+                  Users who asked to reset their password. Copy the single-use link (valid 30 minutes) and send it to the user — or they receive it automatically once
+                  an SMTP / Resend mail transport is configured in Render.
+                </div>
+              </div>
+            </div>
+            <div className="card-body col" style={{ gap: 10 }}>
+              {(data.resetRequests || []).length === 0 ? (
+                <Empty title="No pending password reset requests" />
+              ) : (
+                (data.resetRequests || []).map((r) => (
+                  <div key={r.id} className="card" style={{ borderColor: 'rgba(158,193,255,0.25)', background: 'rgba(158,193,255,0.03)' }}>
+                    <div className="card-body col" style={{ gap: 8 }}>
+                      <div className="row-between" style={{ gap: 10 }}>
+                        <div>
+                          <div className="row wrap" style={{ gap: 8 }}>
+                            <strong style={{ fontSize: 13.5 }}>{r.name || 'User'}</strong>
+                            <span className="badge badge-warn">
+                              <KeyRound size={11} /> reset requested
+                            </span>
+                          </div>
+                          <div className="faint small">
+                            {r.email} · requested {timeAgo(r.requestedAt)} · expires {new Date(r.expiresAt).toLocaleTimeString()} ({timeAgo(r.expiresAt)})
+                          </div>
+                        </div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="btn btn-sm btn-primary" onClick={() => copyResetLink(r)}>
+                            <Copy size={12} /> Copy reset link
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => cancelReset(r)}>
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                      <div className="small faint">
+                        <Wifi size={12} /> {r.ip || '—'} · {deviceLine(r.device)}
                       </div>
                     </div>
                   </div>

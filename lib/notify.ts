@@ -260,3 +260,50 @@ export function notifyTestEmail(): Promise<NotifyResult> {
   ].join('\n');
   return notifyAdmin(subject, { Type: 'Test notification', Site: SITE }, message);
 }
+
+// Password-reset email to an arbitrary user address. Needs a transport that can deliver to any recipient:
+// SMTP (e.g. Gmail App Password) or Resend with a verified sending domain. Otherwise the admin shares the link.
+export async function sendPasswordResetEmail(to: string, name: string, link: string): Promise<NotifyResult> {
+  const subject = 'BugMantri: reset your password';
+  const message = [
+    `Hello ${name || 'there'},`,
+    '',
+    'A password reset was requested for your BugMantri account.',
+    `Open this link within 30 minutes to choose a new password:`,
+    link,
+    '',
+    'If you did not ask for this, you can ignore this email — your password stays unchanged.',
+  ].join('\n');
+
+  const resendKey = process.env.RESEND_API_KEY;
+  const from = process.env.MAIL_FROM || '';
+  if (resendKey && from && !/onboarding@resend\.dev/i.test(from)) {
+    const r = await postJson(
+      'https://api.resend.com/emails',
+      { from, to: [to], subject, text: message },
+      { Authorization: `Bearer ${resendKey}` }
+    );
+    if (r.ok) return { ok: true, via: 'resend' };
+    console.warn('[notify] reset email via resend failed:', short(r.text));
+  }
+
+  const smtpUser = process.env.SMTP_USER;
+  const smtpPass = process.env.SMTP_PASS;
+  if (smtpUser && smtpPass) {
+    const smtp = await smtpSend({
+      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      port: Number(process.env.SMTP_PORT) || 465,
+      user: smtpUser,
+      pass: smtpPass,
+      from: process.env.SMTP_FROM || smtpUser,
+      to,
+      subject,
+      text: message,
+    });
+    if (smtp.ok) return { ok: true, via: 'smtp' };
+    console.warn('[notify] reset email via smtp failed:', smtp.detail);
+    return { ok: false, via: 'smtp', detail: smtp.detail };
+  }
+
+  return { ok: false, via: 'none', detail: 'No mail transport configured for arbitrary recipients — share the reset link from the Admin Dashboard.' };
+}

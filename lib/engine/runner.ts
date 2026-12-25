@@ -193,6 +193,7 @@ export class Runner {
         userAgent: auditInput.options?.userAgent || settings.userAgent,
         signal: controller.signal,
         maxRequests: 320,
+        scope,
       });
 
       const findings: Finding[] = [];
