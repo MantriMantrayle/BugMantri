@@ -11,7 +11,7 @@ const SOURCES = [
 ];
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   for (const url of SOURCES) {
     try {

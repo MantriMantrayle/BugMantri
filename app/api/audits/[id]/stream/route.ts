@@ -17,11 +17,12 @@ interface RunnerEvent {
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const audit = (await store.all<Audit>('audits')).find((a) => a.id === id);
   if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Audit not found' }, { status: 404 });
+  const snapshotLogs = await store.readLogs(id, 250);
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         }
       };
 
-      send('snapshot', { logs: store.readLogs(id, 250) });
+      send('snapshot', { logs: snapshotLogs });
 
       const onEvent = (payload: RunnerEvent) => {
         if (payload.type === 'log') send('log', payload.entry);

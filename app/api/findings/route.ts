@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 const SEV_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const sp = req.nextUrl.searchParams;
   const auditId = sp.get('auditId');

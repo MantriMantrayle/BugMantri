@@ -11,7 +11,7 @@ import { userOwns } from '@/lib/tenancy';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const finding = (await store.all<Finding>('findings')).find((f) => f.id === id);
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const body = await readJson<{ action?: string; status?: string }>(req);

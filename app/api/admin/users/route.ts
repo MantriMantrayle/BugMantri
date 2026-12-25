@@ -35,14 +35,14 @@ async function overview() {
 }
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   if (!isAdmin(g.user)) return Response.json({ error: 'Admin access only' }, { status: 403 });
   return Response.json(await overview());
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   if (!isAdmin(g.user)) return Response.json({ error: 'Admin access only' }, { status: 403 });
   const body = await readJson<{ action?: string; userId?: string }>(req);

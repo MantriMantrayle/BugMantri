@@ -47,7 +47,19 @@ export function defaultAuditOptions(partial?: Partial<AuditOptions>): AuditOptio
     useAgent: partial?.useAgent !== false,
     agentSteps: partial?.agentSteps ? clampInt(partial.agentSteps, 1, 8, 3) : undefined,
     useIdor: partial?.useIdor !== false,
+    idorAccounts: normalizeIdorAccounts(partial?.idorAccounts),
   };
+}
+
+function normalizeIdorAccounts(raw: unknown): AuditOptions['idorAccounts'] {
+  if (!Array.isArray(raw)) return undefined;
+  const accounts = raw
+    .map((a) => (a && typeof a === 'object' ? (a as { email?: unknown; password?: unknown }) : null))
+    .filter((a): a is { email: string; password: string } => Boolean(a && typeof a.email === 'string' && typeof a.password === 'string'))
+    .map((a) => ({ email: a.email.trim(), password: a.password }))
+    .filter((a) => a.email.includes('@') && a.password.length > 0)
+    .slice(0, 2);
+  return accounts.length === 2 ? accounts : undefined;
 }
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {

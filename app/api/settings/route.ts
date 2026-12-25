@@ -6,13 +6,13 @@ import type { Settings } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   return Response.json({ settings: await getSettings(g.user.id) });
 }
 
 export async function PUT(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<Partial<Settings>>(req);
   const current = await getSettings(g.user.id);

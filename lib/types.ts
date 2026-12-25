@@ -30,6 +30,11 @@ export interface AuthConfig {
   cookie?: string;
 }
 
+export interface IdorAccount {
+  email: string;
+  password: string;
+}
+
 export interface AuditOptions {
   modules: Record<string, boolean>;
   concurrency: number;
@@ -41,6 +46,8 @@ export interface AuditOptions {
   useAgent?: boolean;
   agentSteps?: number | null;
   useIdor?: boolean;
+  /** Optional existing test accounts for the IDOR two-account test (A and B). Empty = create accounts automatically with temp mail. */
+  idorAccounts?: IdorAccount[];
 }
 
 export type AuditStatus = 'queued' | 'running' | 'completed' | 'failed' | 'stopped';

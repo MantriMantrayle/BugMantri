@@ -12,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const token = c.get('bm_session')?.value;
   const userId = verifySessionToken(token);
   if (!userId) redirect('/login');
-  const users = store.allSync<User>('users');
+  const users = await store.all<User>('users');
   const user = users.find((u) => u.id === userId);
   if (!user) redirect('/login');
   const role = user.role === 'admin' || user.email === ADMIN_EMAIL ? 'admin' : 'user';

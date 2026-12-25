@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { NextRequest, NextResponse } from 'next/server';
 import type { User } from './types';
 import * as store from './store';
@@ -19,10 +21,21 @@ export function isAdmin(u: User | null | undefined): boolean {
 
 function secret(): string {
   if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
-  const s = store.getSingleton<{ id?: string; secret?: string }>('meta', { secret: '' });
-  if (s && s.secret) return s.secret;
+  // Without SESSION_SECRET, keep a generated secret on local disk so tokens survive restarts.
+  const file = path.join(store.dataDir(), 'session-secret');
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (existing) return existing;
+  } catch {
+    /* not created yet */
+  }
   const fresh = crypto.randomBytes(32).toString('hex');
-  void store.setSingleton('meta', { secret: fresh });
+  try {
+    fs.mkdirSync(store.dataDir(), { recursive: true });
+    fs.writeFileSync(file, fresh, { mode: 0o600 });
+  } catch (err) {
+    console.error('[auth] could not persist session secret', err);
+  }
   return fresh;
 }
 
@@ -61,16 +74,16 @@ export function verifySessionToken(token: string | undefined | null): string | n
   return userId;
 }
 
-export function sessionUser(req: NextRequest): User | null {
+export async function sessionUser(req: NextRequest): Promise<User | null> {
   const token = req.cookies.get(COOKIE)?.value;
   const userId = verifySessionToken(token);
   if (!userId) return null;
-  const users = store.allSync<User>('users');
+  const users = await store.all<User>('users');
   const user = users.find((u) => u.id === userId);
   if (!user) return null;
   // The main admin email is always an active admin
   if (user.email === ADMIN_EMAIL && (user.role !== 'admin' || user.status !== 'active')) {
-    void store.update<User>('users', user.id, { role: 'admin', status: 'active' });
+    await store.update<User>('users', user.id, { role: 'admin', status: 'active' });
     user.role = 'admin';
     user.status = 'active';
   }
@@ -93,7 +106,7 @@ export function clearSessionCookie(res: NextResponse) {
   res.cookies.set(COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 });
 }
 
-export function requireUser(req: NextRequest): User | null {
+export async function requireUser(req: NextRequest): Promise<User | null> {
   return sessionUser(req);
 }
 

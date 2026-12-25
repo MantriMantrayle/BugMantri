@@ -17,7 +17,7 @@ import { llmConfigured, summarizeAuditAI, triageFindingAI } from '../llm';
 import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
 import { getWallet, saveWallet } from '../wallet';
-import { legacyOwnerId } from '../tenancy';
+import { loadLegacyOwnerId } from '../tenancy';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -388,7 +388,7 @@ export class Runner {
       }
 
       // 6. Wallet (simulated credits, per user)
-      const walletOwner = auditInput.userId || legacyOwnerId() || 'default';
+      const walletOwner = auditInput.userId || (await loadLegacyOwnerId()) || 'default';
       const creditUsed = Number((http.requestCount * 0.002).toFixed(4));
       try {
         const w = await getWallet(walletOwner);

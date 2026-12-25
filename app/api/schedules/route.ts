@@ -10,7 +10,7 @@ import { userOwns } from '@/lib/tenancy';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   ensureScheduler();
   const schedules = (await store.all<Schedule>('schedules')).filter((s) => userOwns(g.user.id, s));
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<{
     name?: string;

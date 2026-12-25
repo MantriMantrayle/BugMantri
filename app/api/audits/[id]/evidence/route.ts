@@ -89,7 +89,7 @@ function selectDefault(logs: LogEntry[]): LogEntry[] {
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const sp = req.nextUrl.searchParams;
@@ -99,7 +99,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const audit = (await store.all<Audit>('audits')).find((a) => a.id === id);
   if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Audit not found' }, { status: 404 });
 
-  const logs = store.readLogs(id, 4000) as LogEntry[];
+  const logs = (await store.readLogs(id, 4000)) as LogEntry[];
   let finding: Finding | undefined;
   let selected: LogEntry[] = [];
   if (findingId) {

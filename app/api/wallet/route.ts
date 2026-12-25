@@ -9,7 +9,7 @@ import type { Audit } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const wallet = await getWallet(g.user.id);
   const audits = (await store.all<Audit>('audits')).filter((a) => userOwns(g.user.id, a));
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<{ action?: string; amount?: number }>(req);
   const wallet = await getWallet(g.user.id);

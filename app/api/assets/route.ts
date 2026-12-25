@@ -7,7 +7,7 @@ import { userOwns } from '@/lib/tenancy';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const auditId = req.nextUrl.searchParams.get('auditId');
   const audits = (await store.all<Audit>('audits')).filter((a) => userOwns(g.user.id, a));

@@ -8,9 +8,9 @@ import type { InferenceLog } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
-  const owned = ownedAuditIds(g.user.id);
+  const owned = await ownedAuditIds(g.user.id);
   const all = await store.all<InferenceLog>('inference');
   const logs = all.filter((l) => (l.userId ? l.userId === g.user.id : l.auditId ? owned.has(l.auditId) : userOwns(g.user.id, l)));
   logs.sort((a, b) => String(b.at).localeCompare(String(a.at)));

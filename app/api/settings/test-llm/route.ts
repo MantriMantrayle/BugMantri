@@ -5,7 +5,7 @@ import { llmChat, llmConfigured } from '@/lib/llm';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   if (!(await llmConfigured(g.user.id))) {
     return Response.json({ ok: false, error: 'Fill in Base URL, API key and model first.' });

@@ -1,6 +1,6 @@
 import type { ProxyConfig, Settings } from './types';
 import * as store from './store';
-import { legacyOwnerId } from './tenancy';
+import { loadLegacyOwnerId } from './tenancy';
 
 // TokenRouter (tokenrouter.com) is OpenAI-compatible: https://api.tokenrouter.com/v1
 // The free DeepSeek model listed on tokenrouter.com/models is used as the default.
@@ -90,7 +90,7 @@ async function upsertSettings(userId: string, s: Settings): Promise<void> {
 }
 
 export async function getSettings(userId?: string): Promise<Settings> {
-  const owner = legacyOwnerId();
+  const owner = await loadLegacyOwnerId();
   const uid = userId || owner || 'default';
   const isOwner = uid === owner;
   const all = await store.all<StoredSettings>('settings');
@@ -110,7 +110,7 @@ export async function getSettings(userId?: string): Promise<Settings> {
 }
 
 export async function saveSettings(userId: string, next: Settings): Promise<Settings> {
-  const owner = legacyOwnerId();
+  const owner = await loadLegacyOwnerId();
   const normalized: Settings = {
     llm: {
       baseUrl: (next.llm?.baseUrl || '').trim() || TOKENROUTER_BASE_URL,

@@ -147,7 +147,7 @@ function walk(dir: string, base: string, out: string[]) {
 }
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const reviews = (await store.all<{ id: string; createdAt: string; userId?: string }>('codereviews')).filter((r) => userOwns(g.user.id, r));
   reviews.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -155,7 +155,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<{ repoUrl?: string; branch?: string }>(req);
   const parsed = parseRepoUrl(body.repoUrl || '');

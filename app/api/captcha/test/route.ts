@@ -10,7 +10,7 @@ import { solveImageCaptchaFile, tesseractVersion } from '@/lib/engine/captcha';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const settings = await getSettings(g.user.id);
   const tv = await tesseractVersion();

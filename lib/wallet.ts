@@ -1,6 +1,6 @@
 import * as store from './store';
 import type { Wallet } from './types';
-import { legacyOwnerId } from './tenancy';
+import { loadLegacyOwnerId } from './tenancy';
 
 const DEFAULT_WALLET: Wallet = { balance: 25, currency: 'USD', topups: [], spent: 0 };
 
@@ -12,21 +12,6 @@ export function defaultWallet(): Wallet {
   return { balance: 25, currency: 'USD', topups: [], spent: 0 };
 }
 
-export function getWalletSync(userId: string): Wallet {
-  const all = store.allSync<StoredWallet>('wallets');
-  const own = all.find((w) => w.id === userId);
-  if (own) {
-    const { id: _id, ...w } = own;
-    void _id;
-    return { ...defaultWallet(), ...w };
-  }
-  if (userId === legacyOwnerId()) {
-    const legacy = store.getSingleton<Wallet>('wallet', DEFAULT_WALLET);
-    if (legacy && typeof legacy.balance === 'number') return { ...defaultWallet(), ...legacy };
-  }
-  return defaultWallet();
-}
-
 export async function getWallet(userId: string): Promise<Wallet> {
   const all = await store.all<StoredWallet>('wallets');
   const own = all.find((w) => w.id === userId);
@@ -36,8 +21,8 @@ export async function getWallet(userId: string): Promise<Wallet> {
     return { ...defaultWallet(), ...w };
   }
   let wallet = defaultWallet();
-  if (userId === legacyOwnerId()) {
-    const legacy = store.getSingleton<Wallet>('wallet', DEFAULT_WALLET);
+  if (userId === (await loadLegacyOwnerId())) {
+    const legacy = await store.getSingleton<Wallet>('wallet', DEFAULT_WALLET);
     if (legacy && typeof legacy.balance === 'number') wallet = { ...defaultWallet(), ...legacy };
   }
   await store.insert('wallets', { id: userId, ...wallet });
@@ -51,7 +36,7 @@ export async function saveWallet(userId: string, w: Wallet): Promise<void> {
     spent: Number(w.spent) || 0,
     topups: Array.isArray(w.topups) ? w.topups : [],
   };
-  const all = store.allSync<StoredWallet>('wallets');
+  const all = await store.all<StoredWallet>('wallets');
   if (all.some((x) => x.id === userId)) {
     await store.update<StoredWallet>('wallets', userId, { ...payload });
   } else {

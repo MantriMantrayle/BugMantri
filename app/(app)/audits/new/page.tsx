@@ -31,6 +31,10 @@ function NewAuditPageInner() {
   const [proxyUrl, setProxyUrl] = useState('');
   const [headersText, setHeadersText] = useState('');
   const [useAgent, setUseAgent] = useState(true);
+  const [idorEmailA, setIdorEmailA] = useState('');
+  const [idorPassA, setIdorPassA] = useState('');
+  const [idorEmailB, setIdorEmailB] = useState('');
+  const [idorPassB, setIdorPassB] = useState('');
   const [authorized, setAuthorized] = useState(false);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
@@ -125,6 +129,14 @@ function NewAuditPageInner() {
       const idx = line.indexOf(':');
       if (idx > 0) customHeaders[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
     }
+    const idorAccounts = [
+      { email: idorEmailA.trim(), password: idorPassA },
+      { email: idorEmailB.trim(), password: idorPassB },
+    ].filter((a) => a.email && a.password);
+    if (idorAccounts.length === 1) {
+      setError('IDOR test accounts: provide both account A and account B (or leave all four fields empty to auto-create them).');
+      return;
+    }
     setCreating(true);
     try {
       const res = await fetch('/api/audits', {
@@ -144,6 +156,7 @@ function NewAuditPageInner() {
             useAgent,
             proxyUrl: proxyUrl.trim() || undefined,
             auth: Object.keys(customHeaders).length ? { headers: customHeaders } : undefined,
+            idorAccounts: idorAccounts.length === 2 ? idorAccounts : undefined,
           },
           authorizationConfirmed: authorized,
           start: true,
@@ -380,7 +393,69 @@ function NewAuditPageInner() {
           <div className="card">
             <div className="card-head">
               <div>
-                <div className="card-title">4 · Engine options & authorisation</div>
+                <div className="card-title">4 · IDOR test accounts (optional)</div>
+                <div className="card-sub">
+                  IDOR testing signs in as two accounts (A and B) and checks whether B can read A&apos;s objects. Leave these empty and BugMantri registers both accounts automatically with temporary mail (smailpro first, then tempmail.ai → emailnator → internxt → openinbox → mail.tm / Guerrilla Mail, switching provider if the target rejects temporary addresses). Or type two existing accounts on the target to sign in with those instead.
+                </div>
+              </div>
+            </div>
+            <div className="card-body col" style={{ gap: 12 }}>
+              <div className="form-grid">
+                <div className="field">
+                  <label className="label">Account A email</label>
+                  <input
+                    className="input"
+                    type="email"
+                    autoComplete="off"
+                    placeholder="tester-a@example.com"
+                    value={idorEmailA}
+                    onChange={(e) => setIdorEmailA(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Account A password</label>
+                  <input
+                    className="input"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    value={idorPassA}
+                    onChange={(e) => setIdorPassA(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Account B email</label>
+                  <input
+                    className="input"
+                    type="email"
+                    autoComplete="off"
+                    placeholder="tester-b@example.com"
+                    value={idorEmailB}
+                    onChange={(e) => setIdorEmailB(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Account B password</label>
+                  <input
+                    className="input"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    value={idorPassB}
+                    onChange={(e) => setIdorPassB(e.target.value)}
+                  />
+                </div>
+              </div>
+              <span className="hint">
+                Provide both accounts to sign in with them, or leave all four fields empty for automatic temp-mail registration. Credentials stay in this audit&apos;s options on your workspace.
+              </span>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">5 · Engine options & authorisation</div>
               </div>
             </div>
             <div className="card-body col" style={{ gap: 12 }}>

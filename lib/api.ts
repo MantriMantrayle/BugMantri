@@ -4,8 +4,8 @@ import type { User } from './types';
 
 export type Guard = { user: User; response?: undefined } | { user?: undefined; response: Response };
 
-export function guard(req: NextRequest): Guard {
-  const user = sessionUser(req);
+export async function guard(req: NextRequest): Promise<Guard> {
+  const user = await sessionUser(req);
   if (!user) {
     return { response: Response.json({ error: 'Not signed in' }, { status: 401 }) };
   }

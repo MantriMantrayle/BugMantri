@@ -6,7 +6,7 @@ import { ensureScheduler } from '@/lib/scheduler';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   ensureScheduler();
   const sp = req.nextUrl.searchParams;
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<{ action?: string; domain?: string }>(req);
 

@@ -17,7 +17,7 @@ async function testOne(proxy?: string): Promise<{ ok: boolean; ip?: string; ms: 
 }
 
 export async function POST(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const body = await readJson<{ proxies?: string[] | string }>(req);
   const list = body.proxies ? parseProxyList(body.proxies).slice(0, 12) : [];

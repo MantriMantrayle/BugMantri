@@ -10,7 +10,7 @@ import type { Audit, Finding } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   ensureScheduler();
 

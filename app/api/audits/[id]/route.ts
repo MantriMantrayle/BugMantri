@@ -8,7 +8,7 @@ import { userOwns } from '@/lib/tenancy';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const audit = (await store.all<Audit>('audits')).find((a) => a.id === id);
@@ -34,12 +34,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     .filter((f) => f.auditId === id)
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   const assets = (await store.all<Asset>('assets')).filter((a) => a.auditId === id);
-  const logs = store.readLogs(id, 600);
+  const logs = await store.readLogs(id, 600);
   return Response.json({ audit: { ...audit, isRunning: runner.isRunning(id) }, findings, assets, logs });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const body = await readJson<{ action?: string }>(req);

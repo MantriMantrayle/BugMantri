@@ -10,7 +10,7 @@ import { userOwns } from '@/lib/tenancy';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const { id } = await params;
   const body = await readJson<{ action?: string; intervalMinutes?: number }>(req);

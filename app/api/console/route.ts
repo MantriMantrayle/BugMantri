@@ -7,7 +7,7 @@ import type { Audit } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const sp = req.nextUrl.searchParams;
   const auditId = sp.get('auditId');
@@ -20,9 +20,9 @@ export async function GET(req: NextRequest) {
   let logs: unknown[];
   if (auditId) {
     if (!auditNames[auditId]) return Response.json({ logs: [], auditNames: {} });
-    logs = store.readLogs(auditId, limit);
+    logs = await store.readLogs(auditId, limit);
   } else {
-    logs = store.readAllLogs(1000).filter((l) => auditNames[(l as { auditId?: string }).auditId || '']);
+    logs = (await store.readAllLogs(1000)).filter((l) => auditNames[(l as { auditId?: string }).auditId || '']);
     logs = logs.slice(-limit);
   }
   return Response.json({ logs, auditNames });

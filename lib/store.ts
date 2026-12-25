@@ -1,86 +1,62 @@
-// Tiny JSON-file backed store. No native deps, survives restarts, works on any host with a disk.
-import fs from 'node:fs';
-import path from 'node:path';
-
-export function dataDir(): string {
-  return process.env.DATA_DIR || path.join(process.cwd(), 'data');
-}
-
-function ensureDir(dir: string) {
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-  } catch {
-    /* ignore */
-  }
-}
-
-type Collections = Record<string, unknown[]>;
-
-interface StoreState {
-  cache: Collections;
-  writeQueue: Promise<void>;
-}
+// Storage facade.
+// - Postgres (Neon / Supabase / any Postgres) when DATABASE_URL is set: persistent across restarts and deploys.
+// - Local JSON-file store otherwise (`./data`), for zero-setup development.
+import * as file from './store-file';
+import * as pg from './store-pg';
 
 declare global {
   // eslint-disable-next-line no-var
-  var __bmStore: StoreState | undefined;
+  var __bmSnapshots: Record<string, unknown[]> | undefined;
 }
 
-function state(): StoreState {
-  if (!globalThis.__bmStore) {
-    globalThis.__bmStore = { cache: {}, writeQueue: Promise.resolve() };
-  }
-  return globalThis.__bmStore;
+export function dataDir(): string {
+  return file.dataDir();
 }
 
-function fileFor(name: string): string {
-  ensureDir(dataDir());
-  return path.join(dataDir(), `${name}.json`);
+export function pgEnabled(): boolean {
+  return Boolean(process.env.DATABASE_URL);
 }
 
-function load<T>(name: string): T[] {
-  const s = state();
-  if (!s.cache[name]) {
-    try {
-      const raw = fs.readFileSync(fileFor(name), 'utf8');
-      const parsed = JSON.parse(raw);
-      s.cache[name] = Array.isArray(parsed) ? parsed : [];
-    } catch {
-      s.cache[name] = [];
-    }
-  }
-  return s.cache[name] as T[];
+export function storageMode(): 'postgres' | 'file' {
+  return pgEnabled() ? 'postgres' : 'file';
 }
 
-function persist(name: string) {
-  const s = state();
-  const items = s.cache[name] ?? [];
-  s.writeQueue = s.writeQueue.then(() => {
-    try {
-      const file = fileFor(name);
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(items));
-      fs.renameSync(tmp, file);
-    } catch (err) {
-      console.error('[store] persist failed', name, err);
-    }
-  });
-  return s.writeQueue;
+function snapshots(): Record<string, unknown[]> {
+  if (!globalThis.__bmSnapshots) globalThis.__bmSnapshots = {};
+  return globalThis.__bmSnapshots;
+}
+
+function remember<T>(name: string, items: T[]) {
+  if (name === 'users') snapshots()[name] = [...items];
+}
+
+// Synchronous read of an already-loaded collection (used by ownership checks).
+export function snapshot<T>(name: string): T[] {
+  if (pgEnabled()) return [...((snapshots()[name] as T[] | undefined) || [])];
+  return file.allSync<T>(name);
+}
+
+// Kept for compatibility: sync view of the store.
+export function allSync<T>(name: string): T[] {
+  return snapshot<T>(name);
 }
 
 export async function all<T>(name: string): Promise<T[]> {
-  return [...load<T>(name)];
-}
-
-export function allSync<T>(name: string): T[] {
-  return [...load<T>(name)];
+  if (pgEnabled()) {
+    const items = await pg.all<T>(name);
+    remember(name, items);
+    return items;
+  }
+  return file.all<T>(name);
 }
 
 export async function insert<T extends { id: string }>(name: string, item: T): Promise<T> {
-  const items = load<T>(name);
-  items.push(item);
-  await persist(name);
-  return item;
+  if (pgEnabled()) {
+    await pg.insert(name, item);
+    if (name === 'users') remember(name, await pg.all<T>(name));
+    return item;
+  }
+  return file.insert(name, item);
 }
 
 export async function update<T extends { id: string }>(
@@ -88,96 +64,67 @@ export async function update<T extends { id: string }>(
   id: string,
   patch: Partial<T> | ((item: T) => Partial<T>)
 ): Promise<T | null> {
-  const items = load<T>(name);
-  const idx = items.findIndex((i) => i.id === id);
-  if (idx === -1) return null;
-  const p = typeof patch === 'function' ? patch(items[idx]) : patch;
-  items[idx] = { ...items[idx], ...p };
-  await persist(name);
-  return items[idx];
+  if (pgEnabled()) {
+    const updated = await pg.update<T>(name, id, patch);
+    if (name === 'users') remember(name, await pg.all<T>(name));
+    return updated;
+  }
+  return file.update<T>(name, id, patch);
 }
 
 export async function remove<T extends { id: string }>(name: string, id: string): Promise<boolean> {
-  const items = load<T>(name);
-  const idx = items.findIndex((i) => i.id === id);
-  if (idx === -1) return false;
-  items.splice(idx, 1);
-  await persist(name);
-  return true;
+  if (pgEnabled()) {
+    const ok = await pg.remove<T>(name, id);
+    if (name === 'users') remember(name, await pg.all<T>(name));
+    return ok;
+  }
+  return file.remove<T>(name, id);
 }
 
 export async function replaceAll<T>(name: string, items: T[]): Promise<void> {
-  state().cache[name] = items;
-  await persist(name);
+  if (pgEnabled()) {
+    await pg.replaceAll(name, items);
+    if (name === 'users') remember(name, items);
+    return;
+  }
+  return file.replaceAll(name, items);
 }
 
-export function getSingleton<T>(name: string, fallback: T): T {
-  const items = load<T & { id: string }>(name);
-  if (items.length > 0) return items[0] as unknown as T;
-  return fallback;
+export async function getSingleton<T>(name: string, fallback: T): Promise<T> {
+  if (pgEnabled()) return pg.getSingleton<T>(name, fallback);
+  return file.getSingleton<T>(name, fallback);
 }
 
 export async function setSingleton<T extends object>(name: string, value: T): Promise<T> {
-  const items = load<T & { id: string }>(name);
-  items.splice(0, items.length, { id: 'singleton', ...value } as unknown as T & { id: string });
-  await persist(name);
-  return value;
+  if (pgEnabled()) return pg.setSingleton<T>(name, value);
+  return file.setSingleton<T>(name, value);
 }
 
-// JSONL logs (append-only)
+// ---- Append-only audit logs ----
+
 export function logDir(): string {
-  const dir = path.join(dataDir(), 'logs');
-  ensureDir(dir);
-  return dir;
+  return file.logDir();
 }
 
 export function appendLog(auditId: string, entry: unknown) {
-  try {
-    fs.appendFileSync(path.join(logDir(), `${auditId}.jsonl`), JSON.stringify(entry) + '\n');
-  } catch (err) {
-    console.error('[store] appendLog failed', err);
+  if (pgEnabled()) {
+    pg.appendLog(auditId, entry);
+    return;
   }
+  file.appendLog(auditId, entry);
 }
 
-export function readLogs(auditId: string, limit = 500): unknown[] {
-  try {
-    const raw = fs.readFileSync(path.join(logDir(), `${auditId}.jsonl`), 'utf8');
-    const lines = raw.split('\n').filter(Boolean);
-    return lines.slice(-limit).map((l) => {
-      try {
-        return JSON.parse(l);
-      } catch {
-        return { ts: new Date().toISOString(), type: 'info', msg: l };
-      }
-    });
-  } catch {
-    return [];
-  }
+export async function readLogs(auditId: string, limit = 500): Promise<unknown[]> {
+  if (pgEnabled()) return pg.readLogs(auditId, limit);
+  return file.readLogs(auditId, limit);
 }
 
-export function readAllLogs(limit = 200): unknown[] {
-  try {
-    const dir = logDir();
-    const files = fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith('.jsonl'))
-      .map((f) => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
-      .sort((a, b) => b.m - a.m)
-      .slice(0, 10);
-    const all: unknown[] = [];
-    for (const { f } of files) {
-      const raw = fs.readFileSync(path.join(dir, f), 'utf8');
-      for (const l of raw.split('\n').filter(Boolean)) {
-        try {
-          all.push(JSON.parse(l));
-        } catch {
-          /* skip */
-        }
-      }
-    }
-    all.sort((a, b) => String((a as { ts?: string }).ts).localeCompare(String((b as { ts?: string }).ts)));
-    return all.slice(-limit);
-  } catch {
-    return [];
-  }
+export async function readAllLogs(limit = 200): Promise<unknown[]> {
+  if (pgEnabled()) return pg.readAllLogs(limit);
+  return file.readAllLogs(limit);
+}
+
+export async function dbPing(): Promise<boolean> {
+  if (!pgEnabled()) return true;
+  return pg.ping();
 }

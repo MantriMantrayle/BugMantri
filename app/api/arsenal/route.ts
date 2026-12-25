@@ -66,7 +66,7 @@ const AGENTS = [
 ];
 
 export async function GET(req: NextRequest) {
-  const g = guard(req);
+  const g = await guard(req);
   if (g.response) return g.response;
   const q = (req.nextUrl.searchParams.get('q') || '').trim();
   const tools = await toolReport(TOOLS);
