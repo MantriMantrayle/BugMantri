@@ -1,7 +1,6 @@
 FROM node:22-slim
 
-ENV NODE_ENV=production \
-    PORT=8080 \
+ENV PORT=8080 \
     NEXT_TELEMETRY_DISABLED=1
 
 # curl + openssl are the scanner's core tools; bash/unzip let optional tools install.
@@ -11,12 +10,17 @@ RUN apt-get update \
 
 WORKDIR /app
 
+# Install ALL dependencies (including typescript) — NODE_ENV=production is set only after the build,
+# otherwise npm would skip devDependencies and Next.js could not resolve tsconfig path aliases.
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN (bash scripts/install-tools.sh || true) \
- && npm run build
+ && npm run build \
+ && (npm prune --omit=dev --no-audit --no-fund || true)
+
+ENV NODE_ENV=production
 
 EXPOSE 8080
 
