@@ -32,6 +32,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { Empty, Notice, Spinner } from '@/components/ui';
+import MailSettings from '@/components/MailSettings';
 import { formatDate, timeAgo } from '@/lib/helpers';
 import type { ActivityDevice } from '@/lib/types';
 
@@ -163,7 +164,7 @@ interface DashboardData {
   hermes: HermesRow[];
 }
 
-type Tab = 'overview' | 'users' | 'requests' | 'resets' | 'audits' | 'documents' | 'hermes';
+type Tab = 'overview' | 'users' | 'requests' | 'resets' | 'email' | 'audits' | 'documents' | 'hermes';
 
 function fmtSeconds(s: number): string {
   if (!s || s <= 0) return '0s';
@@ -379,6 +380,7 @@ export default function AdminDashboardPage() {
     { id: 'users', label: 'Users & activity', count: data?.users.length, icon: Users },
     { id: 'requests', label: 'Access requests', count: data?.totals.pending, icon: UserCheck },
     { id: 'resets', label: 'Password resets', count: data?.resetRequests?.length, icon: KeyRound },
+    { id: 'email', label: 'Email delivery', icon: Mail },
     { id: 'audits', label: 'Targets & work', count: data?.audits.length, icon: ListChecks },
     { id: 'documents', label: 'Documents', count: data?.files.length, icon: FileText },
     { id: 'hermes', label: 'Hermes tasks', count: data?.hermes.length, icon: Bot },
@@ -802,6 +804,8 @@ export default function AdminDashboardPage() {
               )}
             </div>
           </div>
+        ) : tab === 'email' ? (
+          <MailSettings />
         ) : tab === 'audits' ? (
           <div className="card">
             <div className="card-head">

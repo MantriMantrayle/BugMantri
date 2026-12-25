@@ -2,17 +2,20 @@
 
 import { useState } from 'react';
 import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera, ThumbsUp, ThumbsDown, RefreshCw } from 'lucide-react';
-import type { Finding } from '@/lib/types';
+import type { Audit, Finding } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
 import { CopyButton, Notice, SevBadge } from './ui';
 import { formatDate } from '@/lib/helpers';
+import PlatformReport from './PlatformReport';
 
 export default function FindingPanel({
   finding,
+  audit,
   onClose,
   onUpdate,
 }: {
   finding: Finding;
+  audit?: Audit | null;
   onClose: () => void;
   onUpdate: (f: Finding) => void;
 }) {
@@ -327,6 +330,18 @@ export default function FindingPanel({
             ))}
           </div>
         </div>
+
+        <details className="card">
+          <summary
+            className="card-body"
+            style={{ cursor: 'pointer', fontWeight: 650, fontSize: 12.5, listStyle: 'none' }}
+          >
+            Platform submission template — Bugcrowd (VRT) · HackerOne · Intigriti · YesWeHack
+          </summary>
+          <div className="card-body" style={{ paddingTop: 0 }}>
+            <PlatformReport findings={[finding]} audit={audit || null} compact />
+          </div>
+        </details>
       </div>
     </div>
   );

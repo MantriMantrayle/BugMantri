@@ -6,12 +6,61 @@
 //   4. FormSubmit AJAX — keyless relay (one-time "Activate Form" click in the admin inbox)
 import tls from 'node:tls';
 import { ADMIN_EMAIL } from './auth';
+import * as store from './store';
 import type { User } from './types';
 
 export interface NotifyResult {
   ok: boolean;
   via: string;
   detail?: string;
+}
+
+export interface MailConfig {
+  resendApiKey: string;
+  mailFrom: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  smtpFrom: string;
+  webhook: string;
+}
+
+// Mail settings saved from the Admin Dashboard (stored as the 'mail' singleton) take precedence over
+// Render environment variables, so the administrator can enable email delivery without redeploying.
+export async function getMailConfig(): Promise<MailConfig> {
+  let saved: Partial<MailConfig> = {};
+  try {
+    saved = (await store.getSingleton<Partial<MailConfig>>('mail', {})) || {};
+  } catch {
+    saved = {};
+  }
+  const pick = (a?: string, b?: string) => String(a || b || '').trim();
+  return {
+    resendApiKey: pick(saved.resendApiKey, process.env.RESEND_API_KEY),
+    mailFrom: pick(saved.mailFrom, process.env.MAIL_FROM),
+    smtpHost: pick(saved.smtpHost, process.env.SMTP_HOST) || 'smtp.gmail.com',
+    smtpPort: Number(saved.smtpPort || process.env.SMTP_PORT || 465) || 465,
+    smtpUser: pick(saved.smtpUser, process.env.SMTP_USER),
+    smtpPass: pick(saved.smtpPass, process.env.SMTP_PASS),
+    smtpFrom: pick(saved.smtpFrom, process.env.SMTP_FROM),
+    webhook: pick(saved.webhook, process.env.ADMIN_NOTIFY_WEBHOOK),
+  };
+}
+
+export async function saveMailConfig(input: Partial<MailConfig>): Promise<MailConfig> {
+  const clean = {
+    resendApiKey: String(input.resendApiKey || '').trim().slice(0, 300),
+    mailFrom: String(input.mailFrom || '').trim().slice(0, 300),
+    smtpHost: String(input.smtpHost || '').trim().slice(0, 200),
+    smtpPort: Math.max(1, Math.min(65535, Number(input.smtpPort) || 465)),
+    smtpUser: String(input.smtpUser || '').trim().slice(0, 300),
+    smtpPass: String(input.smtpPass || '').trim().slice(0, 300),
+    smtpFrom: String(input.smtpFrom || '').trim().slice(0, 300),
+    webhook: String(input.webhook || '').trim().slice(0, 500),
+  };
+  await store.setSingleton('mail', clean);
+  return getMailConfig();
 }
 
 const SITE = (process.env.PUBLIC_URL || 'https://bugmantri.onrender.com').replace(/\/+$/, '');
@@ -192,9 +241,10 @@ async function formSubmitRelay(
 }
 
 export async function notifyAdmin(subject: string, fields: Record<string, string>, message: string): Promise<NotifyResult> {
-  const resendKey = process.env.RESEND_API_KEY;
+  const cfg = await getMailConfig();
+  const resendKey = cfg.resendApiKey;
   if (resendKey) {
-    const from = process.env.MAIL_FROM || 'BugMantri <onboarding@resend.dev>';
+    const from = cfg.mailFrom || 'BugMantri <onboarding@resend.dev>';
     const r = await postJson(
       'https://api.resend.com/emails',
       { from, to: [ADMIN_EMAIL], subject, text: message },
@@ -204,15 +254,15 @@ export async function notifyAdmin(subject: string, fields: Record<string, string
     console.warn('[notify] resend failed:', short(r.text));
   }
 
-  const smtpUser = process.env.SMTP_USER;
-  const smtpPass = process.env.SMTP_PASS;
+  const smtpUser = cfg.smtpUser;
+  const smtpPass = cfg.smtpPass;
   if (smtpUser && smtpPass) {
     const smtp = await smtpSend({
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: Number(process.env.SMTP_PORT) || 465,
+      host: cfg.smtpHost || 'smtp.gmail.com',
+      port: cfg.smtpPort || 465,
       user: smtpUser,
       pass: smtpPass,
-      from: process.env.SMTP_FROM || smtpUser,
+      from: cfg.smtpFrom || smtpUser,
       to: ADMIN_EMAIL,
       subject,
       text: message,
@@ -221,7 +271,7 @@ export async function notifyAdmin(subject: string, fields: Record<string, string
     console.warn('[notify] smtp failed:', smtp.detail);
   }
 
-  const webhook = process.env.ADMIN_NOTIFY_WEBHOOK;
+  const webhook = cfg.webhook;
   if (webhook) {
     const r = await postJson(webhook, { subject, text: message, fields });
     if (r.ok) return { ok: true, via: 'webhook' };
@@ -275,8 +325,9 @@ export async function sendPasswordResetEmail(to: string, name: string, link: str
     'If you did not ask for this, you can ignore this email — your password stays unchanged.',
   ].join('\n');
 
-  const resendKey = process.env.RESEND_API_KEY;
-  const from = process.env.MAIL_FROM || '';
+  const cfg = await getMailConfig();
+  const resendKey = cfg.resendApiKey;
+  const from = cfg.mailFrom || '';
   if (resendKey && from && !/onboarding@resend\.dev/i.test(from)) {
     const r = await postJson(
       'https://api.resend.com/emails',
@@ -287,15 +338,15 @@ export async function sendPasswordResetEmail(to: string, name: string, link: str
     console.warn('[notify] reset email via resend failed:', short(r.text));
   }
 
-  const smtpUser = process.env.SMTP_USER;
-  const smtpPass = process.env.SMTP_PASS;
+  const smtpUser = cfg.smtpUser;
+  const smtpPass = cfg.smtpPass;
   if (smtpUser && smtpPass) {
     const smtp = await smtpSend({
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: Number(process.env.SMTP_PORT) || 465,
+      host: cfg.smtpHost || 'smtp.gmail.com',
+      port: cfg.smtpPort || 465,
       user: smtpUser,
       pass: smtpPass,
-      from: process.env.SMTP_FROM || smtpUser,
+      from: cfg.smtpFrom || smtpUser,
       to,
       subject,
       text: message,

@@ -27,6 +27,7 @@ import {
   ClipboardCopy,
   ExternalLink,
   Link2,
+  Send,
 } from 'lucide-react';
 import type { Audit, Finding, LogEntry, UserFile } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
@@ -34,6 +35,7 @@ import { formatDate, formatDuration } from '@/lib/helpers';
 import { CopyButton, Empty, Notice, SevBadge, StatusBadge } from '@/components/ui';
 import { LogView } from '@/components/LogView';
 import FindingPanel from '@/components/FindingPanel';
+import PlatformReport from '@/components/PlatformReport';
 
 function sevOrder(sev: string): number {
   return ({ critical: 0, high: 1, medium: 2, low: 3, info: 4 } as Record<string, number>)[sev] ?? 5;
@@ -388,6 +390,9 @@ export default function AuditDetailPage() {
           </div>
         </div>
         <div className="page-actions">
+          <a href="#submit" className="btn" title="Platform submission templates: Bugcrowd VRT, HackerOne, Intigriti, YesWeHack">
+            <Send size={13} /> Submit report
+          </a>
           <button
             type="button"
             className="btn btn-primary"
@@ -741,6 +746,24 @@ export default function AuditDetailPage() {
           </div>
         </div>
 
+        <div className="card" id="submit">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <Send size={15} color="#8fdd9f" />
+              <div>
+                <div className="card-title">Submit to bug bounty platform</div>
+                <div className="card-sub">
+                  Choose the platform you are submitting to — Bugcrowd (full VRT classification + priority), HackerOne (CWE weakness + severity),
+                  Intigriti (vulnerability type + CVSS) or YesWeHack (CWE metadata + CVSS 3.1) — and copy the ready-to-paste report fields.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="card-body">
+            <PlatformReport findings={sortedFindings.filter((f) => f.category !== 'recon' && f.category !== 'chain')} audit={audit} />
+          </div>
+        </div>
+
         <div className="card">
           <div className="card-head">
             <div className="row" style={{ gap: 8 }}>
@@ -872,6 +895,7 @@ export default function AuditDetailPage() {
       {selected && (
         <FindingPanel
           finding={selected}
+          audit={audit}
           onClose={() => setSelectedId(null)}
           onUpdate={(f) => setFindings((prev) => prev.map((x) => (x.id === f.id ? f : x)))}
         />
