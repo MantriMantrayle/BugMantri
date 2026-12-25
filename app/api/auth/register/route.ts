@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as store from '@/lib/store';
-import { hashPassword, setSessionCookie } from '@/lib/auth';
+import { ADMIN_EMAIL, hashPassword, setSessionCookie } from '@/lib/auth';
 import { nowIso, uid } from '@/lib/helpers';
 import { publicUser, readJson } from '@/lib/api';
 import type { User } from '@/lib/types';
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
   if (users.some((u) => u.email === email)) {
     return Response.json({ error: 'An account with that email already exists — sign in instead' }, { status: 409 });
   }
+  const isMainAdmin = email === ADMIN_EMAIL;
   const { hash, salt } = hashPassword(password);
   const user: User = {
     id: uid(),
@@ -29,9 +30,16 @@ export async function POST(req: NextRequest) {
     passwordHash: hash,
     salt,
     createdAt: nowIso(),
+    role: isMainAdmin ? 'admin' : 'user',
+    status: isMainAdmin ? 'active' : 'pending',
   };
   await store.insert('users', user);
-  const res = NextResponse.json({ user: publicUser(user) });
+
+  if (!isMainAdmin) {
+    // New accounts need approval from the main admin before they can sign in.
+    return NextResponse.json({ user: publicUser(user), pending: true }, { status: 201 });
+  }
+  const res = NextResponse.json({ user: publicUser(user), pending: false });
   setSessionCookie(res, user.id);
   return res;
 }

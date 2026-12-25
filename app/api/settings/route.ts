@@ -28,6 +28,12 @@ export async function PUT(req: NextRequest) {
       enabled: body.agent?.enabled ?? current.agent.enabled,
       maxSteps: Math.max(1, Math.min(8, Number(body.agent?.maxSteps ?? current.agent.maxSteps) || 3)),
     },
+    captcha: {
+      enabled: body.captcha?.enabled ?? current.captcha.enabled,
+      provider: body.captcha?.provider === '2captcha' ? '2captcha' : body.captcha?.provider === 'local' ? 'local' : current.captcha.provider,
+      apiKey: body.captcha?.apiKey ?? current.captcha.apiKey,
+      baseUrl: body.captcha?.baseUrl ?? current.captcha.baseUrl,
+    },
   };
   await saveSettings(g.user.id, next);
   return Response.json({ settings: await getSettings(g.user.id) });

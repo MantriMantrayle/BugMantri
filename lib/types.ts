@@ -11,6 +11,8 @@ export interface User {
   passwordHash: string;
   salt: string;
   createdAt: string;
+  role?: 'admin' | 'user';
+  status?: 'pending' | 'active' | 'blocked';
 }
 
 export interface ScopeConfig {
@@ -166,11 +168,19 @@ export interface ProxyConfig {
   cooldownSec: number;
 }
 
+export interface CaptchaSettings {
+  enabled: boolean;
+  provider: 'local' | '2captcha';
+  apiKey: string;
+  baseUrl: string;
+}
+
 export interface Settings {
   llm: LlmSettings;
   proxy: ProxyConfig;
   userAgent: string;
   agent: { enabled: boolean; maxSteps: number };
+  captcha: CaptchaSettings;
 }
 
 export interface Wallet {
@@ -248,6 +258,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   ssrf: 'SSRF',
   csrf: 'CSRF',
   idor: 'IDOR',
+  captcha: 'CAPTCHA',
   agent: 'AI Agent',
   exposures: 'Exposure',
   graphql: 'GraphQL',

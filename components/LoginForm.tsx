@@ -13,10 +13,12 @@ export default function LoginForm() {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'form' | 'demo' | null>(null);
+  const [pendingMsg, setPendingMsg] = useState('');
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setPendingMsg('');
     setBusy('form');
     try {
       const res = await fetch(`/api/auth/${mode}`, {
@@ -26,6 +28,15 @@ export default function LoginForm() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Something went wrong');
+      if (data.pending) {
+        setPendingMsg(
+          'Account created! Your access is waiting for approval from the administrator (thakurshivam2307@gmail.com). You can sign in as soon as it is approved.'
+        );
+        setMode('login');
+        setPassword('');
+        setBusy(null);
+        return;
+      }
       router.push('/overview');
       router.refresh();
     } catch (err) {
@@ -65,6 +76,23 @@ export default function LoginForm() {
               {mode === 'login' ? 'Sign in to run and review audits.' : 'One account for your BugMantri workspace.'}
             </div>
           </div>
+
+          {pendingMsg && (
+            <div
+              role="status"
+              style={{
+                border: '1px solid rgba(226,181,62,0.35)',
+                background: 'rgba(226,181,62,0.08)',
+                color: '#ecc35a',
+                borderRadius: 9,
+                padding: '9px 12px',
+                fontSize: 12,
+                lineHeight: 1.5,
+              }}
+            >
+              {pendingMsg}
+            </div>
+          )}
 
           <form onSubmit={submit} className="col" style={{ gap: 12 }}>
             {mode === 'register' && (
@@ -109,6 +137,11 @@ export default function LoginForm() {
               {busy === 'form' && <Loader2 size={14} className="spin" />}
               {mode === 'login' ? 'Sign in' : 'Create account'}
             </button>
+            {mode === 'register' && (
+              <span className="hint" style={{ textAlign: 'center' }}>
+                New accounts need approval from the administrator before they can sign in.
+              </span>
+            )}
           </form>
 
           <div className="row" style={{ gap: 10 }}>

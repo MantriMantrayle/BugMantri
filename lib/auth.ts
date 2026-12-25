@@ -6,6 +6,17 @@ import * as store from './store';
 const COOKIE = 'bm_session';
 const MAX_AGE = 60 * 60 * 24 * 30;
 
+// The main administrator account: approves new signups and can remove any account.
+export const ADMIN_EMAIL = 'thakurshivam2307@gmail.com';
+
+export function userStatus(u: User): 'pending' | 'active' | 'blocked' {
+  return u.status || 'active';
+}
+
+export function isAdmin(u: User | null | undefined): boolean {
+  return Boolean(u && (u.role === 'admin' || u.email === ADMIN_EMAIL));
+}
+
 function secret(): string {
   if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
   const s = store.getSingleton<{ id?: string; secret?: string }>('meta', { secret: '' });
@@ -55,7 +66,17 @@ export function sessionUser(req: NextRequest): User | null {
   const userId = verifySessionToken(token);
   if (!userId) return null;
   const users = store.allSync<User>('users');
-  return users.find((u) => u.id === userId) || null;
+  const user = users.find((u) => u.id === userId);
+  if (!user) return null;
+  // The main admin email is always an active admin
+  if (user.email === ADMIN_EMAIL && (user.role !== 'admin' || user.status !== 'active')) {
+    void store.update<User>('users', user.id, { role: 'admin', status: 'active' });
+    user.role = 'admin';
+    user.status = 'active';
+  }
+  const st = userStatus(user);
+  if (st === 'pending' || st === 'blocked') return null;
+  return user;
 }
 
 export function setSessionCookie(res: NextResponse, userId: string) {

@@ -6,6 +6,7 @@ import { exposuresModule } from './exposures';
 import { ssrfModule } from './ssrf';
 import { csrfModule } from './csrf';
 import { idorModule } from './idor';
+import { captchaModule } from './captcha';
 import { tlsModule } from './tls';
 import { nucleiModule } from './nuclei';
 
@@ -25,6 +26,7 @@ export const MODULES: CheckModule[] = [
   ssrfModule,
   csrfModule,
   idorModule,
+  captchaModule,
   nucleiModule,
 ];
 

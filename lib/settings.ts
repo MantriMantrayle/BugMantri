@@ -29,6 +29,7 @@ function defaultsFor(isOwner: boolean): Settings {
     proxy: { mode: 'direct', url: '', proxies: [], cooldownSec: 120 },
     userAgent: DEFAULT_USER_AGENT,
     agent: { enabled: true, maxSteps: 3 },
+    captcha: { enabled: true, provider: 'local', apiKey: '', baseUrl: 'https://2captcha.com' },
   };
 }
 
@@ -69,6 +70,12 @@ function merge(stored: Partial<Settings> | undefined, isOwner: boolean): Setting
     agent: {
       enabled: stored.agent?.enabled !== false,
       maxSteps: Math.max(1, Math.min(8, Number(stored.agent?.maxSteps) || 3)),
+    },
+    captcha: {
+      enabled: stored.captcha?.enabled !== false,
+      provider: stored.captcha?.provider === '2captcha' ? '2captcha' : 'local',
+      apiKey: typeof stored.captcha?.apiKey === 'string' ? stored.captcha.apiKey : '',
+      baseUrl: typeof stored.captcha?.baseUrl === 'string' && stored.captcha.baseUrl ? stored.captcha.baseUrl : 'https://2captcha.com',
     },
   };
 }
@@ -115,6 +122,12 @@ export async function saveSettings(userId: string, next: Settings): Promise<Sett
     agent: {
       enabled: next.agent?.enabled !== false,
       maxSteps: Math.max(1, Math.min(8, Number(next.agent?.maxSteps) || 3)),
+    },
+    captcha: {
+      enabled: next.captcha?.enabled !== false,
+      provider: next.captcha?.provider === '2captcha' ? '2captcha' : 'local',
+      apiKey: (next.captcha?.apiKey || '').trim(),
+      baseUrl: (next.captcha?.baseUrl || '').trim() || 'https://2captcha.com',
     },
   };
   await upsertSettings(userId || owner || 'default', normalized);

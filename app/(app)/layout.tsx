@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { verifySessionToken } from '@/lib/auth';
+import { ADMIN_EMAIL, verifySessionToken } from '@/lib/auth';
 import * as store from '@/lib/store';
 import type { User } from '@/lib/types';
 import Shell from '@/components/Shell';
@@ -15,5 +15,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const users = store.allSync<User>('users');
   const user = users.find((u) => u.id === userId);
   if (!user) redirect('/login');
-  return <Shell user={{ name: user.name, email: user.email }}>{children}</Shell>;
+  const role = user.role === 'admin' || user.email === ADMIN_EMAIL ? 'admin' : 'user';
+  return (
+    <Shell user={{ name: user.name, email: user.email, role }}>
+      {children}
+    </Shell>
+  );
 }

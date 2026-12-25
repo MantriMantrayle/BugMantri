@@ -13,7 +13,7 @@ export function guard(req: NextRequest): Guard {
 }
 
 export function publicUser(u: User) {
-  return { id: u.id, email: u.email, name: u.name, createdAt: u.createdAt };
+  return { id: u.id, email: u.email, name: u.name, createdAt: u.createdAt, role: u.role || 'user', status: u.status || 'active' };
 }
 
 export async function readJson<T>(req: NextRequest): Promise<T> {

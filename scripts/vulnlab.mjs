@@ -4,6 +4,10 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 import crypto from 'node:crypto';
+import { generateCaptchaPng } from './captcha-png.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 
 const PORT = Number(process.argv[2] || 4519);
 
@@ -39,6 +43,8 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+const captchaCodes = new Map();
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`);
   const path = u.pathname;
@@ -73,6 +79,7 @@ const server = http.createServer(async (req, res) => {
       <form method="POST" action="/signup"><input name="email" type="email"><input name="username" type="text"><input name="password" type="password"><button>Sign up</button></form>
       <a href="/product?id=1">Product 1</a> <a href="/go?next=/home">Continue</a> <a href="/download?file=readme.txt">Docs</a>
       <a href="/fetch?url=http://example.com">Fetch URL</a> <a href="/profile?id=1">My profile</a>
+      <a href="/contact">Contact us</a>
     </body></html>`);
   }
 
@@ -143,6 +150,55 @@ const server = http.createServer(async (req, res) => {
       <p>Email: ${escapeHtml(target.email)}</p>
       <p><a href="/profile?id=${target.id}">Permanent link</a></p>
     </body></html>`);
+  }
+
+  if (path === '/contact' && req.method === 'GET') {
+    const id = String(Date.now() % 100000);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><html><head><title>Contact us</title></head><body>
+      <h1>Contact us</h1>
+      <form method="POST" action="/contact">
+        <input name="email" type="email" placeholder="your email">
+        <textarea name="message"></textarea>
+        <img src="/captcha.png?id=${id}" alt="captcha">
+        <input name="captcha" placeholder="Enter the code">
+        <button type="submit">Send</button>
+      </form></body></html>`);
+  }
+
+  if (path === '/captcha.png') {
+    let png = null;
+    let code = '';
+    try {
+      const outFile = path.join(os.tmpdir(), `vulnlab-captcha-${Date.now()}-${Math.floor(Math.random() * 1e6)}.png`);
+      const gen = spawnSync('python3', [path.join(process.cwd(), 'scripts', 'captcha-gen.py'), outFile], { timeout: 8000 });
+      if (gen.status === 0) {
+        const info = JSON.parse(String(gen.stdout || '').trim().split('\n').pop() || '{}');
+        code = info.code || '';
+        png = (await import('node:fs')).readFileSync(outFile);
+        (await import('node:fs')).unlinkSync(outFile);
+      }
+    } catch {
+      png = null;
+    }
+    if (!png) {
+      const g = generateCaptchaPng(4);
+      code = g.code;
+      png = g.png;
+    }
+    captchaCodes.set(String(q.get('id') || ''), code);
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+    return res.end(png);
+  }
+
+  if (path === '/contact' && req.method === 'POST') {
+    const body = await readBody(req);
+    const params = new URLSearchParams(body);
+    const id = String(q.get('id') || '');
+    const expected = captchaCodes.get(id);
+    void expected;
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<html><body><h1>Thanks</h1><p>Message received from ${escapeHtml(params.get('email') || '')}</p></body></html>`);
   }
 
   if (path === '/search') {

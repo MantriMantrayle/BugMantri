@@ -13,7 +13,7 @@ const TOOLS = [
   'jadx', 'apktool', 'frida', 'mobsf',
   'semgrep', 'gitleaks', 'trivy',
   'slither', 'aderyn', 'forge',
-  'docker', 'prowler',
+  'docker', 'prowler', 'tesseract',
 ];
 
 const AGENTS = [

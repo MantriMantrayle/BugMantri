@@ -7,6 +7,8 @@ import path from 'node:path';
 import { execCmd, displayCommand } from './exec';
 import { parseCurlOutput } from './http';
 import { createTempInbox, waitForMail, type TempInbox } from './mail';
+import { detectCaptchas, solveDetectedCaptcha, solveImageCaptchaFile } from './captcha';
+import { getSettings } from '../settings';
 import type { CheckContext } from './context';
 import { snippetAround, resolveUrl } from './context';
 
@@ -215,6 +217,7 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
     const uniquePages = [...new Set(candidates.map((c) => c.pageUrl))].slice(0, 4);
 
     let bestForm: HtmlForm | null = null;
+    let bestFormHtml = landing.body || '';
     for (const page of uniquePages) {
       const res = page === ctx.targetUrl ? landing : await ctx.http.request(page, { headers: { Accept: 'text/html' } });
       if (res.status === 0 || !res.body) continue;
@@ -222,7 +225,10 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
         const hasPw = f.fields.some((x) => x.type === 'password' || /pass/.test(x.name.toLowerCase()));
         const hasEmail = f.fields.some((x) => x.type === 'email' || /e-?mail/.test(x.name.toLowerCase()));
         if (f.method === 'POST' && hasPw && hasEmail) {
-          if (!bestForm || f.score > bestForm.score) bestForm = f;
+          if (!bestForm || f.score > bestForm.score) {
+            bestForm = f;
+            bestFormHtml = res.body;
+          }
         }
       }
     }
@@ -265,6 +271,43 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
       const password = `Bm!${rand(8)}${rand(4)}Aa1`;
       const jar = path.join(workDir, `jar-${label}.txt`);
       const data = fillSignupData(bestForm.fields, email, username, password);
+
+      // If the registration form is CAPTCHA-protected, solve the challenge for this account
+      const captchaSettings = await getSettings(ctx.audit.userId);
+      const caps = detectCaptchas(bestFormHtml, bestForm.pageUrl);
+      for (const cap of caps) {
+        if (cap.type === 'image' && cap.imageUrl) {
+          const tmpImg = path.join(workDir, `captcha-${label}.png`);
+          const dlArgs = ['-sS', '-k', '-L', '--max-time', '20', '-A', 'Mozilla/5.0 (compatible; BugMantri/1.0)', '-b', jar, '-c', jar, '-o', tmpImg];
+          if (proxy) dlArgs.push('-x', proxy);
+          dlArgs.push(cap.imageUrl);
+          const dl = await execCmd('curl', dlArgs, { timeoutMs: 25_000, signal: ctx.signal });
+          if (dl.code === 0) {
+            const solved = await solveImageCaptchaFile(tmpImg);
+            if (solved.ok) {
+              data[cap.fieldName || 'captcha'] = solved.text;
+              ctx.log('info', `CAPTCHA: image captcha on the signup form solved for account ${label} → "${solved.text}"`);
+            } else {
+              ctx.log('info', `CAPTCHA: image captcha present but OCR failed (${solved.error || 'no text'}) — submitting without it`);
+            }
+          }
+          continue;
+        }
+        const solved = await solveDetectedCaptcha(cap, bestForm.pageUrl, captchaSettings, {
+          proxy,
+          signal: ctx.signal,
+          log: (m) => ctx.log('info', `CAPTCHA: ${m}`),
+        });
+        if (solved.ok) {
+          const field =
+            cap.responseField ||
+            (cap.type === 'recaptcha' ? 'g-recaptcha-response' : cap.type === 'hcaptcha' ? 'h-captcha-response' : 'cf-turnstile-response');
+          data[field] = solved.token || solved.value || '';
+          ctx.log('info', `CAPTCHA: ${cap.type} token obtained for account ${label} (${solved.method})`);
+        } else {
+          ctx.log('info', `CAPTCHA: ${cap.type} present on the signup form — not solved (${solved.error || 'no solver configured'})`);
+        }
+      }
       ctx.log('cmd', `curl -sS -k -i -L -c jar-${label} -b jar-${label} -X POST ${Object.entries(data)
         .map(([k, v]) => `--data-urlencode ${k}=${/pass/i.test(k) ? '***' : v}`)
         .join(' ')} ${bestForm.action}`);

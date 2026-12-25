@@ -22,6 +22,7 @@ import {
   Plus,
   BookOpen,
   Radar,
+  Users,
 } from 'lucide-react';
 
 const SECTIONS = [
@@ -62,9 +63,15 @@ export default function Shell({
   user,
   children,
 }: {
-  user: { name: string; email: string };
+  user: { name: string; email: string; role?: string };
   children: React.ReactNode;
 }) {
+  const isAdmin = user.role === 'admin';
+  const sections = SECTIONS.map((sec) =>
+    sec.label === 'Account' && isAdmin
+      ? { ...sec, items: [{ href: '/admin', label: 'Admin · Users', icon: Users }, ...sec.items] }
+      : sec
+  );
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
@@ -108,7 +115,7 @@ export default function Shell({
           <span className="brand-name">BugMantri</span>
         </Link>
 
-        {SECTIONS.map((sec) => (
+        {sections.map((sec) => (
           <div key={sec.label}>
             <div className="side-section">{sec.label}</div>
             <nav className="nav">

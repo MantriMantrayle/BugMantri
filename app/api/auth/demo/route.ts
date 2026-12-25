@@ -11,6 +11,9 @@ export async function POST() {
   const email = 'demo@bugmantri.local';
   const users = await store.all<User>('users');
   let user = users.find((u) => u.email === email);
+  if (user && user.status === 'blocked') {
+    return NextResponse.json({ error: 'The demo account has been disabled by the administrator. Please sign up for an account.' }, { status: 403 });
+  }
   if (!user) {
     const { hash, salt } = hashPassword(uid());
     user = {
@@ -20,6 +23,8 @@ export async function POST() {
       passwordHash: hash,
       salt,
       createdAt: nowIso(),
+      role: 'user',
+      status: 'active',
     };
     await store.insert('users', user);
   }

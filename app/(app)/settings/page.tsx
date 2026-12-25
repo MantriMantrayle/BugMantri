@@ -13,6 +13,12 @@ interface SettingsShape {
   proxy: { mode: 'direct' | 'single' | 'rotate'; url: string; proxies: string[]; cooldownSec: number };
   userAgent: string;
   agent: { enabled: boolean; maxSteps: number };
+  captcha: { enabled: boolean; provider: 'local' | '2captcha'; apiKey: string; baseUrl: string };
+}
+
+interface CaptchaTestResult {
+  local?: { available: boolean; version?: string | null; ok: boolean; expected: string; solved: string; match: boolean; ms: number };
+  remote?: { ok: boolean; balance?: string | null; error?: string } | null;
 }
 
 interface ProxyTestRow {
@@ -36,6 +42,8 @@ export default function SettingsPage() {
   const [directIp, setDirectIp] = useState<{ ok: boolean; ip?: string; ms: number } | null>(null);
   const [loadingFree, setLoadingFree] = useState(false);
   const [proxyMsg, setProxyMsg] = useState('');
+  const [captchaTesting, setCaptchaTesting] = useState(false);
+  const [captchaResult, setCaptchaResult] = useState<CaptchaTestResult | null>(null);
 
   useEffect(() => {
     fetch('/api/settings')
@@ -164,6 +172,26 @@ export default function SettingsPage() {
   const setProxy = (patch: Partial<SettingsShape['proxy']>) => {
     if (!s) return;
     setS({ ...s, proxy: { ...s.proxy, ...patch } });
+  };
+
+  const setCaptcha = (patch: Partial<SettingsShape['captcha']>) => {
+    if (!s) return;
+    setS({ ...s, captcha: { ...s.captcha, ...patch } });
+  };
+
+  const testCaptcha = async () => {
+    setCaptchaTesting(true);
+    setCaptchaResult(null);
+    try {
+      await save();
+      const res = await fetch('/api/captcha/test', { method: 'POST' });
+      const d = await res.json();
+      setCaptchaResult(d);
+    } catch {
+      setCaptchaResult({});
+    } finally {
+      setCaptchaTesting(false);
+    }
   };
 
   if (!s) {
@@ -310,6 +338,75 @@ export default function SettingsPage() {
             <span className="faint small">
               Each step = one LLM call + one command. On the free DeepSeek model each step can take 15–60 s (plus 429 retries) — use 1–2 steps for faster audits.
             </span>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <ShieldCheck size={16} color="#46a758" />
+              <div>
+                <div className="card-title">CAPTCHA solver</div>
+                <div className="card-sub">
+                  Used by the CAPTCHA module and the IDOR two-account signup. Image captchas are solved locally with free OCR (Tesseract on the server); reCAPTCHA / hCaptcha / Turnstile need a 2Captcha-compatible API key.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="card-body col" style={{ gap: 12 }}>
+            <div className="row wrap" style={{ gap: 18 }}>
+              <label className="checkbox-row">
+                <input type="checkbox" checked={s.captcha?.enabled !== false} onChange={(e) => setCaptcha({ enabled: e.target.checked })} />
+                Enable CAPTCHA solving
+              </label>
+              <div className="row" style={{ gap: 8 }}>
+                <span className="label">Provider</span>
+                <select className="select" style={{ width: 290 }} value={s.captcha?.provider || 'local'} onChange={(e) => setCaptcha({ provider: e.target.value as 'local' | '2captcha' })}>
+                  <option value="local">Local OCR — free (Tesseract, image captchas)</option>
+                  <option value="2captcha">2Captcha-compatible API (all captcha types)</option>
+                </select>
+              </div>
+            </div>
+            {s.captcha?.provider === '2captcha' && (
+              <div className="form-grid">
+                <div className="field">
+                  <label className="label">Solver API base URL</label>
+                  <input className="input" placeholder="https://2captcha.com" value={s.captcha.baseUrl} onChange={(e) => setCaptcha({ baseUrl: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label className="label">Solver API key</label>
+                  <input className="input" type="password" placeholder="2captcha-compatible API key" value={s.captcha.apiKey} onChange={(e) => setCaptcha({ apiKey: e.target.value })} />
+                </div>
+              </div>
+            )}
+            <div className="row wrap" style={{ gap: 10 }}>
+              <button type="button" className="btn" onClick={testCaptcha} disabled={captchaTesting}>
+                {captchaTesting ? <Loader2 size={13} className="spin" /> : <ShieldCheck size={13} />} Test captcha solver
+              </button>
+              {captchaResult?.local && (
+                <span className="row small" style={{ gap: 6, color: captchaResult.local.match ? '#8fdd9f' : captchaResult.local.available ? '#ecc35a' : '#ff8c90' }}>
+                  {captchaResult.local.available
+                    ? captchaResult.local.match
+                      ? <CheckCircle2 size={13} />
+                      : <XCircle size={13} />
+                    : <XCircle size={13} />}
+                  <span>
+                    {captchaResult.local.available
+                      ? `Local OCR (${captchaResult.local.version || 'tesseract'}): generated "${captchaResult.local.expected}" → read "${captchaResult.local.solved}" ${captchaResult.local.match ? '✓ match' : '(no match)'} in ${captchaResult.local.ms}ms`
+                      : 'Tesseract OCR is not installed on the server (the Docker image includes it; on a Mac: brew install tesseract).'}
+                  </span>
+                </span>
+              )}
+              {captchaResult?.remote && (
+                <span className="row small" style={{ gap: 6, color: captchaResult.remote.ok ? '#8fdd9f' : '#ff8c90' }}>
+                  {captchaResult.remote.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                  <span>{captchaResult.remote.ok ? `Solver API connected — balance ${captchaResult.remote.balance ?? 'n/a'}` : `Solver API: ${captchaResult.remote.error || 'failed'}`}</span>
+                </span>
+              )}
+            </div>
+            <Notice>
+              Image captchas (classic text captchas, e.g. on signup/contact forms) are read locally with OCR at no cost. reCAPTCHA, hCaptcha and Cloudflare Turnstile are token challenges — they are solved through your own 2Captcha-compatible key when configured (base URL and key above).
+            </Notice>
           </div>
         </div>
 

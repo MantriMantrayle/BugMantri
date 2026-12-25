@@ -5,7 +5,7 @@ ENV PORT=8080 \
 
 # curl + openssl are the scanner's core tools; bash/unzip let optional tools install.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl openssl ca-certificates bash unzip python3 \
+ && apt-get install -y --no-install-recommends curl openssl ca-certificates bash unzip python3 python3-pil fonts-dejavu-core tesseract-ocr \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
