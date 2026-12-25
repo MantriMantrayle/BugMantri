@@ -20,13 +20,13 @@ import {
   ChevronsRight,
   LogOut,
   Bug,
-  Plus,
   BookOpen,
   Radar,
   Users,
   Bot,
   Cpu,
   Library,
+  Wrench,
 } from 'lucide-react';
 
 const SECTIONS = [
@@ -55,6 +55,7 @@ const SECTIONS = [
   {
     label: 'Intelligence',
     items: [
+      { href: '/toolbox', label: 'Toolbox', icon: Wrench },
       { href: '/programs', label: 'Program Monitor', icon: Radar },
       { href: '/arsenal', label: 'Arsenal & Knowledge', icon: BookOpen },
       { href: '/agents', label: 'AI & Agents', icon: Cpu },
@@ -100,7 +101,6 @@ export default function Shell({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
-  const [wallet, setWallet] = useState<number | null>(null);
   const [running, setRunning] = useState(0);
   const visibleSince = useRef<number>(Date.now());
 
@@ -109,7 +109,6 @@ export default function Shell({
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.stats) {
-          setWallet(d.stats.wallet);
           setRunning(d.stats.status?.running || 0);
         }
       })
@@ -201,26 +200,11 @@ export default function Shell({
             <span className="collapse-text">Collapse</span>
           </button>
 
-          <div className="wallet-card">
-            <div className="wallet-card-head">
-              <span>Wallet</span>
-              <Link href="/wallet" className="link" style={{ fontSize: 10 }}>
-                Manage
-              </Link>
-            </div>
-            <div className="wallet-amount">{wallet === null ? '—' : `$${wallet.toFixed(2)}`}</div>
-            <div className="wallet-note">Simulated credit. Real scans cost $0 — bring your own free LLM key.</div>
-            <Link href="/wallet" className="wallet-topup">
-              <Plus size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-              Top up
-            </Link>
-          </div>
-
           <div className="user-chip">
             <div className="user-avatar">{initials}</div>
             <div className="user-chip-text">
               <div className="user-chip-name">{user.name}</div>
-              <div className="user-chip-sub">{isAdmin ? 'Administrator' : 'Free plan · BYO LLM'}</div>
+              <div className="user-chip-sub">{isAdmin ? 'Administrator' : 'Member · BYO LLM'}</div>
             </div>
             <button type="button" className="logout-btn" title="Sign out" onClick={logout}>
               <LogOut size={14} />

@@ -117,7 +117,7 @@ export default function ScheduleManager({ mode }: { mode: 'scheduled' | 'continu
                 <div className="field">
                   <label className="label">Interval</label>
                   <select className="select" value={intervalMinutes} onChange={(e) => setIntervalMinutes(Number(e.target.value))}>
-                    <option value={1}>Every minute (demo)</option>
+                    <option value={1}>Every minute</option>
                     <option value={5}>Every 5 minutes</option>
                     <option value={15}>Every 15 minutes</option>
                     <option value={60}>Every hour</option>

@@ -34,10 +34,19 @@ if [ "$IS_ROOT" = "1" ] && command -v apt-get >/dev/null 2>&1; then
   say "installing system packages via apt…"
   apt-get update -qq || true
   # Required runtime packages first (never let one optional package abort the whole apt transaction).
+  echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections >/dev/null 2>&1 || true
   apt-get install -y -qq --no-install-recommends \
     ca-certificates git nmap python3 python3-pip python3-venv xz-utils unzip default-jre-headless iputils-ping \
     >/dev/null 2>&1 || say "apt: base packages partially unavailable (continuing)"
-  for pkg in sqlmap ffuf apktool; do
+  # Commonly usable security packages. Each installs on its own so one unavailable package never blocks the rest.
+  for pkg in sqlmap ffuf apktool \
+    masscan whatweb nikto tcpdump tshark arping hping3 dnsutils whois ldap-utils \
+    smbclient enum4linux netcat-openbsd ncat socat proxychains4 ngrep tcpflow iftop iperf3 mtr-tiny traceroute p0f \
+    dsniff ettercap-text-only gobuster dirb wpscan sslscan hydra john hashcat medusa ncrack crunch ophcrack-cli \
+    aircrack-ng kismet bettercap reaver macchanger iw hcxdumptool hcxtools bluez \
+    yara binwalk foremost sleuthkit testdisk steghide libimage-exiftool-perl radare2 gdb strace ltrace binutils file \
+    lynis chkrootkit rkhunter clamav jq sqlite3 adb aapt apksigner zipalign httpie awscli dnsrecon dnsenum fierce xsser \
+    perl libxml-writer-perl libjson-perl; do
     apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1 || true
   done
   rm -rf /var/lib/apt/lists/* 2>/dev/null || true
@@ -63,11 +72,13 @@ fetch_asset() {
   if ! curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors -m 300 "$url" -o "$tmp/$asset" 2>/dev/null; then
     rm -rf "$tmp"; return 1
   fi
+  mkdir -p "$tmp/x"
   case "$asset" in
     *.zip) unzip -oq "$tmp/$asset" -d "$tmp/x" >/dev/null 2>&1 || true ;;
-    *.tar.gz|*.tgz) mkdir -p "$tmp/x" && tar -xzf "$tmp/$asset" -C "$tmp/x" >/dev/null 2>&1 || true ;;
-    *.tar.xz) mkdir -p "$tmp/x" && tar -xJf "$tmp/$asset" -C "$tmp/x" >/dev/null 2>&1 || true ;;
-    *.jar) mkdir -p "$tmp/x" && cp "$tmp/$asset" "$tmp/x/${name}.jar" ;;
+    *.tar.gz|*.tgz) tar -xzf "$tmp/$asset" -C "$tmp/x" >/dev/null 2>&1 || true ;;
+    *.tar.xz) tar -xJf "$tmp/$asset" -C "$tmp/x" >/dev/null 2>&1 || true ;;
+    *.jar) cp "$tmp/$asset" "$tmp/x/${name}.jar" ;;
+    *) cp "$tmp/$asset" "$tmp/x/$name" ;;
   esac
   local copied=0
   while IFS= read -r -d '' f; do
@@ -76,6 +87,14 @@ fetch_asset() {
       "$name"|forge|cast|anvil|chisel) cp -f "$f" "$BIN_DIR/$base" 2>/dev/null && chmod +x "$BIN_DIR/$base" 2>/dev/null && copied=1 ;;
     esac
   done < <(find "$tmp/x" -type f -print0 2>/dev/null)
+  # Fallback: an archive holding a single file under a different name is the tool itself.
+  if [ "$copied" != "1" ]; then
+    local count; count="$(find "$tmp/x" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "$count" = "1" ]; then
+      local single; single="$(find "$tmp/x" -type f 2>/dev/null | head -1)"
+      if [ -n "$single" ]; then cp -f "$single" "$BIN_DIR/$name" 2>/dev/null && chmod +x "$BIN_DIR/$name" 2>/dev/null && copied=1; fi
+    fi
+  fi
   rm -rf "$tmp"
   [ "$copied" = "1" ]
 }
@@ -103,7 +122,29 @@ install_gh projectdiscovery/httpx httpx "httpx_{ver}_{os}_{arch}.zip"
 install_gh projectdiscovery/katana katana "katana_{ver}_{os}_{arch}.zip"
 install_gh projectdiscovery/dnsx dnsx "dnsx_{ver}_{os}_{arch}.zip"
 install_gh projectdiscovery/naabu naabu "naabu_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/tlsx tlsx "tlsx_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/asnmap asnmap "asnmap_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/alterx alterx "alterx_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/uncover uncover "uncover_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/urlfinder urlfinder "urlfinder_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/cdncheck cdncheck "cdncheck_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/cloudlist cloudlist "cloudlist_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/interactsh interactsh-client "interactsh-client_{ver}_{os}_{arch}.zip"
+install_gh projectdiscovery/proxify proxify "proxify_{ver}_{os}_{arch}.zip"
 install_gh ffuf/ffuf ffuf "ffuf_{ver}_{os}_{arch}.tar.gz"
+if [ "$OS" = "linux" ] || [ "$OS" = "darwin" ]; then
+  if [ "$OS" = "linux" ]; then FEROX_OS="linux"; else FEROX_OS="macos"; fi
+  if [ "$ARCH" = "amd64" ]; then FEROX_ARCH="x86_64"; else FEROX_ARCH="aarch64"; fi
+  install_gh epi052/feroxbuster feroxbuster "${FEROX_ARCH}-${FEROX_OS}-feroxbuster.tar.gz"
+  # Some architectures publish the archive only as .zip.
+  have feroxbuster || install_gh epi052/feroxbuster feroxbuster "${FEROX_ARCH}-${FEROX_OS}-feroxbuster.zip"
+fi
+install_gh lc/gau gau "gau_{ver}_{os}_{arch}.tar.gz"
+install_gh trufflesecurity/trufflehog trufflehog "trufflehog_{ver}_{os}_{arch}.tar.gz"
+install_gh anchore/grype grype "grype_{ver}_{os}_{arch}.tar.gz"
+install_gh anchore/syft syft "syft_{ver}_{os}_{arch}.tar.gz"
+install_gh aquasecurity/kube-bench kube-bench "kube-bench_{ver}_{os}_{arch}.tar.gz"
+install_gh google/osv-scanner osv-scanner "osv-scanner_{os}_{arch}"
 if [ "$OS" = "linux" ]; then
   install_gh hahwul/dalfox dalfox "dalfox-{tag}-linux-{xarch}.tar.gz"
 else
@@ -224,6 +265,69 @@ if [ "$IS_ROOT" = "1" ]; then
   pip_install slither-analyzer slither
   pip_install prowler prowler
   pip_install mobsf mobsf
+  pip_install wafw00f wafw00f
+  pip_install dirsearch dirsearch
+  pip_install wfuzz wfuzz
+  pip_install arjun arjun
+  pip_install sslyze sslyze
+  pip_install wapiti3 wapiti
+  pip_install graphw00f graphw00f
+  pip_install scapy scapy
+  pip_install impacket secretsdump.py
+  pip_install smbmap smbmap
+  pip_install pypykatz pypykatz
+  pip_install certipy-ad certipy
+  pip_install ldapdomaindump ldapdomaindump
+  pip_install bloodhound bloodhound-python
+  pip_install objection objection
+  pip_install apkid apkid
+  pip_install quark-engine quark
+  pip_install pwntools pwn
+  pip_install ropper ropper
+  pip_install ROPgadget ROPgadget
+  pip_install volatility3 vol
+  pip_install bandit bandit
+  pip_install njsscan njsscan
+  pip_install checkov checkov
+  pip_install cfn-lint cfn-lint
+  pip_install scoutsuite scout
+  pip_install crytic-compile crytic-compile
+fi
+
+# ---------- nikto (Perl web scanner; not packaged in Debian 12) ----------
+if ! have nikto && command -v perl >/dev/null 2>&1; then
+  NIKTO_DIR="/opt/nikto"
+  if [ "$IS_ROOT" != "1" ]; then NIKTO_DIR="$BIN_DIR/nikto-src"; fi
+  if git clone --depth 1 -q https://github.com/sullo/nikto.git "$NIKTO_DIR" >/dev/null 2>&1 && [ -f "$NIKTO_DIR/program/nikto.pl" ]; then
+    printf '#!/bin/sh\nexec perl "%s/program/nikto.pl" "$@"\n' "$NIKTO_DIR" > "$BIN_DIR/nikto"
+    chmod +x "$BIN_DIR/nikto"
+    say "installed nikto (git)"
+  else
+    say "skip nikto: clone failed"
+  fi
+fi
+
+# ---------- testssl.sh (TLS scanner, single shell script) ----------
+if ! have testssl.sh; then
+  if curl -fsSL -m 60 "https://raw.githubusercontent.com/drwetter/testssl.sh/master/testssl.sh" -o "$BIN_DIR/testssl.sh" 2>/dev/null; then
+    chmod +x "$BIN_DIR/testssl.sh"
+    say "installed testssl.sh"
+  else
+    say "skip testssl.sh: download failed"
+  fi
+fi
+
+# ---------- jwt_tool (JWT attack toolkit from source) ----------
+if [ "$IS_ROOT" = "1" ] && ! have jwt_tool; then
+  if git clone --depth 1 -q https://github.com/ticarpi/jwt_tool.git /opt/jwt_tool >/dev/null 2>&1; then
+    python3 -m pip install --no-cache-dir --break-system-packages -q pycryptodomex termcolor requests >/dev/null 2>&1 \
+      || python3 -m pip install --no-cache-dir -q pycryptodomex termcolor requests >/dev/null 2>&1 || true
+    printf '#!/bin/sh\nexec python3 /opt/jwt_tool/jwt_tool.py "$@"\n' > "$BIN_DIR/jwt_tool"
+    chmod +x "$BIN_DIR/jwt_tool"
+    say "installed jwt_tool"
+  else
+    say "skip jwt_tool: clone failed"
+  fi
 fi
 
 # ---------- burpsuite (desktop GUI: launcher downloads the Community jar on first use) ----------
@@ -251,7 +355,10 @@ fi
 
 # ---------- final report ----------
 say "toolchain check:"
-for t in curl python3 openssl git node nuclei subfinder httpx katana nmap dalfox sqlmap ffuf amass jadx apktool frida mobsf semgrep gitleaks trivy slither forge docker prowler burpsuite aderyn; do
+for t in curl python3 openssl git node nmap whatweb nikto tcpdump tshark hydra john hashcat gobuster feroxbuster dirsearch wafw00f arjun \
+  nuclei subfinder httpx katana dnsx naabu tlsx dalfox sqlmap ffuf amass testssl.sh jwt_tool \
+  jadx apktool frida mobsf objection semgrep gitleaks trufflehog trivy grype syft checkov secretsdump.py smbclient ldapsearch \
+  slither forge docker prowler burpsuite aderyn; do
   if have "$t"; then echo "  ✔ $t"; else echo "  ✘ $t"; fi
 done
 say "BIN_DIR=$BIN_DIR"

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -24,6 +24,9 @@ import {
   Copy,
   Check,
   RefreshCw,
+  ClipboardCopy,
+  ExternalLink,
+  Link2,
 } from 'lucide-react';
 import type { Audit, Finding, LogEntry, UserFile } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
@@ -31,6 +34,10 @@ import { formatDate, formatDuration } from '@/lib/helpers';
 import { CopyButton, Empty, Notice, SevBadge, StatusBadge } from '@/components/ui';
 import { LogView } from '@/components/LogView';
 import FindingPanel from '@/components/FindingPanel';
+
+function sevOrder(sev: string): number {
+  return ({ critical: 0, high: 1, medium: 2, low: 3, info: 4 } as Record<string, number>)[sev] ?? 5;
+}
 
 export default function AuditDetailPage() {
   const params = useParams<{ id: string }>();
@@ -48,6 +55,7 @@ export default function AuditDetailPage() {
   const [reportBusy, setReportBusy] = useState<'ai' | 'template' | null>(null);
   const [reportErr, setReportErr] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false);
   const [files, setFiles] = useState<UserFile[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
   const [fileMsg, setFileMsg] = useState('');
@@ -97,13 +105,31 @@ export default function AuditDetailPage() {
     }
   };
 
-  const copyReport = async () => {
+  const copyText = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(report);
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  };
+
+  const copyReport = async () => {
+    if (await copyText(report)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard blocked */
     }
   };
 
@@ -224,6 +250,83 @@ export default function AuditDetailPage() {
 
   const selected = selectedId ? findings.find((f) => f.id === selectedId) || null : null;
 
+  const sortedFindings = useMemo(() => [...findings].sort((a, b) => sevOrder(a.severity) - sevOrder(b.severity)), [findings]);
+
+  const fullText = useMemo(() => {
+    if (!audit) return '';
+    const L: string[] = [];
+    L.push(`# ${audit.name}`);
+    L.push(`Target: ${audit.targetUrl}`);
+    L.push(`Status: ${audit.status}${audit.phase ? ` — ${audit.phase}` : ''}`);
+    L.push(`Created: ${formatDate(audit.createdAt)}${audit.finishedAt ? ` · Finished: ${formatDate(audit.finishedAt)}` : ''}`);
+    if (audit.durationMs) L.push(`Duration: ${formatDuration(audit.durationMs)}`);
+    if (audit.requestCount !== undefined) L.push(`HTTP requests: ${audit.requestCount}`);
+    if (audit.description) L.push('', '## Description', audit.description);
+    if (audit.scope?.notes) L.push('', '## Scope notes', audit.scope.notes);
+    L.push('', '## Scope');
+    L.push(`In scope: ${audit.scope?.inScope?.join(', ') || 'n/a'}`);
+    L.push(`Out of scope: ${audit.scope?.outOfScope?.length ? audit.scope.outOfScope.join(', ') : 'none'}`);
+    if (audit.scope?.source) L.push(`Scope source: ${audit.scope.source}`);
+    if (audit.summary) L.push('', '## AI description & executive summary', audit.summary);
+    if (audit.error) L.push('', '## Error', audit.error);
+    const techs = audit.techniques || [];
+    if (techs.length) {
+      L.push('', `## Techniques (${techs.length})`);
+      for (const t of techs) L.push(`- ${t.name}: ${t.status} (${t.findings} finding${t.findings === 1 ? '' : 's'})`);
+    }
+    L.push('', `## Findings (${sortedFindings.length})`);
+    for (const f of sortedFindings) {
+      L.push('', `### [${f.severity.toUpperCase()}] ${f.title}`);
+      if (f.url) L.push(`URL: ${f.url}`);
+      L.push(
+        `Category: ${CATEGORY_LABELS[f.category] || f.category} · Technique: ${f.technique} · CVSS: ${f.cvss} · Confidence: ${f.confidence} · Status: ${f.status}`
+      );
+      if (f.description) L.push('', 'Description:', f.description);
+      if (f.impact) L.push('', 'Impact:', f.impact);
+      if (f.remediation) L.push('', 'Remediation:', f.remediation);
+      if (f.ai) {
+        L.push('', `AI verification: ${f.ai.verdict} (suggested severity: ${f.ai.severitySuggestion}, model: ${f.ai.model})`);
+        if (f.ai.summary) L.push(f.ai.summary);
+        if (f.ai.remediation) L.push(`AI remediation: ${f.ai.remediation}`);
+      }
+      if (f.reverify) L.push('', `Evidence re-verification: ${f.reverify.ok ? 'confirmed' : 'inconclusive'} — ${f.reverify.note}`);
+      if (f.duplicate) {
+        L.push(
+          '',
+          `Duplicate check: ${
+            f.duplicate.local
+              ? `seen before (${f.duplicate.local.title})`
+              : f.duplicate.matches.length
+                ? `${f.duplicate.matches.length} public reference(s)`
+                : 'no public match found'
+          }`
+        );
+        for (const m of f.duplicate.matches || []) L.push(`- ${m.title}: ${m.url}`);
+      }
+      if (f.chain?.from?.length) L.push('', `Chain combined from: ${f.chain.from.join(', ')} (rule: ${f.chain.rule})`);
+      if (f.evidence?.length) {
+        L.push('', `Evidence (${f.evidence.length}):`);
+        for (const ev of f.evidence) {
+          L.push(`--- ${ev.label} ---`);
+          L.push(ev.content);
+        }
+      }
+    }
+    if (report) L.push('', '## Bug bounty report', report);
+    if (logs.length) {
+      L.push('', `## Console log (${logs.length} entries)`);
+      for (const l of logs) L.push(`[${l.ts}] [${l.type}] ${l.msg}`);
+    }
+    return L.join('\n');
+  }, [audit, sortedFindings, report, logs]);
+
+  const copyAll = async () => {
+    if (await copyText(fullText)) {
+      setCopiedAll(true);
+      setTimeout(() => setCopiedAll(false), 2000);
+    }
+  };
+
   const act = async (action: 'start' | 'stop' | 'delete') => {
     if (action === 'delete' && !confirm('Delete this audit and all its findings?')) return;
     setBusy(true);
@@ -262,6 +365,11 @@ export default function AuditDetailPage() {
   const techniques = audit.techniques || [];
   const vulnCount = findings.filter((f) => f.category !== 'recon').length;
   const chains = findings.filter((f) => f.category === 'chain');
+  const description =
+    audit.description ||
+    (audit.scope?.notes ? `Scope notes: ${audit.scope.notes}` : '') ||
+    audit.summary ||
+    'BugMantri auto-identified the target and its scope from the program description below.';
 
   return (
     <>
@@ -280,6 +388,14 @@ export default function AuditDetailPage() {
           </div>
         </div>
         <div className="page-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={copyAll}
+            title="Copy the entire audit page as text (description, scope, findings, evidence, report, console)"
+          >
+            {copiedAll ? <Check size={13} /> : <ClipboardCopy size={13} />} {copiedAll ? 'Copied whole page' : 'Copy whole page'}
+          </button>
           {running ? (
             <button type="button" className="btn" onClick={() => act('stop')} disabled={busy}>
               <Square size={13} /> Stop
@@ -298,23 +414,59 @@ export default function AuditDetailPage() {
         </div>
       </div>
 
-      <div className="page-content">
+      <div className="page-content audit-document">
+        <div className="small faint row wrap" style={{ gap: 6 }}>
+          <Copy size={12} />
+          <span>
+            This whole page is a selectable document — press <strong>Ctrl+A</strong> then <strong>Ctrl+C</strong> to copy everything (description, in-scope,
+            out-of-scope, findings, evidence, report and console), or use <strong>Copy whole page</strong>.
+          </span>
+        </div>
+
         {audit.error && <Notice kind="error">Audit failed: {audit.error}</Notice>}
 
-        {audit.summary && (
-          <div className="card" style={{ borderColor: 'rgba(167,139,250,0.28)', background: 'rgba(167,139,250,0.04)' }}>
-            <div className="card-body col" style={{ gap: 8 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <Sparkles size={14} color="#c4b5fd" />
-                <strong style={{ fontSize: 12.5 }}>Executive summary (AI)</strong>
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <div className="card-title">Audit description &amp; status</div>
+              <div className="card-sub">Auto-identified target context, scope and progress.</div>
+            </div>
+            <div className="row wrap" style={{ gap: 14 }}>
+              <div className="small">
+                <span className="faint">Findings </span>
+                <strong>{vulnCount}</strong>
               </div>
-              <div style={{ fontSize: 13, lineHeight: 1.65 }}>{audit.summary}</div>
+              <div className="small">
+                <span className="faint">Chains </span>
+                <strong>{chains.length}</strong>
+              </div>
+              <div className="small">
+                <span className="faint">Requests </span>
+                <strong>{audit.requestCount ?? '—'}</strong>
+              </div>
+              <div className="small">
+                <span className="faint">Assets </span>
+                <strong>{assetsCount}</strong>
+              </div>
             </div>
           </div>
-        )}
-
-        <div className="card">
           <div className="card-body col" style={{ gap: 12 }}>
+            <div>
+              <div className="label" style={{ marginBottom: 4 }}>
+                Description
+              </div>
+              <div style={{ fontSize: 13, lineHeight: 1.65 }}>{description}</div>
+            </div>
+            {audit.scopeText && (
+              <div>
+                <div className="label" style={{ marginBottom: 4 }}>
+                  Program description / scope text
+                </div>
+                <div className="small muted" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+                  {audit.scopeText}
+                </div>
+              </div>
+            )}
             <div className="row-between">
               <div className="row" style={{ gap: 10 }}>
                 {running ? <Loader2 size={15} className="spin" color="#9ec1ff" /> : <Clock size={15} className="faint" />}
@@ -324,52 +476,89 @@ export default function AuditDetailPage() {
                     {audit.status === 'running'
                       ? `${audit.progress || 0}% complete`
                       : `${formatDuration(audit.durationMs)} · started ${formatDate(audit.startedAt || audit.createdAt)}`}
+                    {audit.finishedAt ? ` · finished ${formatDate(audit.finishedAt)}` : ''}
                   </div>
                 </div>
               </div>
-              <div className="row wrap" style={{ gap: 14 }}>
-                <div className="small">
-                  <span className="faint">Findings </span>
-                  <strong>{vulnCount}</strong>
-                </div>
-                <div className="small">
-                  <span className="faint">Chains </span>
-                  <strong>{chains.length}</strong>
-                </div>
-                <div className="small">
-                  <span className="faint">Requests </span>
-                  <strong>{audit.requestCount ?? '—'}</strong>
-                </div>
-                <div className="small">
-                  <span className="faint">Credit </span>
-                  <strong>{audit.creditUsed !== undefined ? `$${audit.creditUsed}` : '—'}</strong>
-                </div>
-              </div>
+              <span className="faint small">Started {formatDate(audit.createdAt)}</span>
             </div>
             <div className="progress">
               <span style={{ width: `${audit.status === 'completed' || audit.status === 'stopped' ? 100 : audit.progress || 3}%` }} />
             </div>
-            <div className="row wrap small faint" style={{ gap: 16 }}>
-              <span>
-                <strong className="muted">In scope:</strong> {audit.scope?.inScope?.join(', ') || 'n/a'}
-              </span>
-              {audit.scope?.outOfScope?.length > 0 && (
-                <span>
-                  <strong className="muted">Out of scope:</strong> {audit.scope.outOfScope.join(', ')}
-                </span>
-              )}
-              <span>
-                <strong className="muted">Assets:</strong> {assetsCount}
-              </span>
+          </div>
+        </div>
+
+        {audit.summary && (
+          <div className="card" style={{ borderColor: 'rgba(167,139,250,0.28)', background: 'rgba(167,139,250,0.04)' }}>
+            <div className="card-body col" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <Sparkles size={14} color="#c4b5fd" />
+                <strong style={{ fontSize: 12.5 }}>AI description &amp; executive summary</strong>
+              </div>
+              <div style={{ fontSize: 13, lineHeight: 1.65 }}>{audit.summary}</div>
             </div>
+          </div>
+        )}
+
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <div className="card-title">Scope</div>
+              <div className="card-sub">
+                In-scope and out-of-scope hosts identified by the AI scope parser (source: {audit.scope?.source || 'auto'}). Only in-scope hosts are ever
+                touched.
+              </div>
+            </div>
+          </div>
+          <div className="card-body col" style={{ gap: 12 }}>
+            <div className="form-grid">
+              <div>
+                <div className="label" style={{ marginBottom: 6, color: '#8fdd9f' }}>
+                  In scope ({audit.scope?.inScope?.length || 0})
+                </div>
+                <div className="col" style={{ gap: 4 }}>
+                  {audit.scope?.inScope?.length ? (
+                    audit.scope.inScope.map((h) => (
+                      <div key={h} className="mono small" style={{ color: '#8fdd9f' }}>
+                        {h}
+                      </div>
+                    ))
+                  ) : (
+                    <span className="faint small">n/a</span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <div className="label" style={{ marginBottom: 6, color: '#ff9a9d' }}>
+                  Out of scope ({audit.scope?.outOfScope?.length || 0})
+                </div>
+                <div className="col" style={{ gap: 4 }}>
+                  {audit.scope?.outOfScope?.length ? (
+                    audit.scope.outOfScope.map((h) => (
+                      <div key={h} className="mono small" style={{ color: '#ff9a9d' }}>
+                        {h}
+                      </div>
+                    ))
+                  ) : (
+                    <span className="faint small">None</span>
+                  )}
+                </div>
+              </div>
+            </div>
+            {audit.scope?.notes && (
+              <div className="small">
+                <strong className="faint">Scope notes: </strong>
+                {audit.scope.notes}
+              </div>
+            )}
           </div>
         </div>
 
         <div className="card">
           <div className="card-head">
             <div>
-              <div className="card-title">Techniques</div>
-              <div className="card-sub">Each technique runs as its own module — every command is logged in the console below.</div>
+              <div className="card-title">Techniques ({techniques.length})</div>
+              <div className="card-sub">Every technique runs automatically — each command is logged in the console below.</div>
             </div>
           </div>
           <div className="card-body">
@@ -413,76 +602,141 @@ export default function AuditDetailPage() {
               <ShieldAlert size={15} color="#ff8a3d" />
               <div>
                 <div className="card-title">Findings ({findings.length})</div>
-                <div className="card-sub">Click a finding for evidence, duplicate check, AI verification and automatic re-verification.</div>
+                <div className="card-sub">
+                  Full descriptions, impact, remediation and evidence are expanded below so Ctrl+A copies them. Use “Actions” for duplicate check, AI verification,
+                  re-verification and status.
+                </div>
               </div>
             </div>
             <button type="button" className="btn btn-sm" onClick={reverifyAll} disabled={revAllBusy || findings.length === 0}>
               {revAllBusy ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />} Re-verify all
             </button>
           </div>
-          <div className="card-body" style={{ padding: '8px 0 0' }}>
-            {revAllMsg && <div className="small" style={{ padding: '0 14px 8px', color: 'var(--text-3)' }}>{revAllMsg}</div>}
-            {findings.length === 0 ? (
+          <div className="card-body col" style={{ gap: 12 }}>
+            {revAllMsg && <div className="small" style={{ color: 'var(--text-3)' }}>{revAllMsg}</div>}
+            {sortedFindings.length === 0 ? (
               <Empty
                 title={running ? 'No findings yet' : 'No findings recorded'}
                 sub={running ? 'Results appear live as modules complete.' : undefined}
               />
             ) : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Severity</th>
-                      <th>Finding</th>
-                      <th>Technique</th>
-                      <th>Status</th>
-                      <th>Signals</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {findings
-                      .slice()
-                      .sort((a, b) => {
-                        const order: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-                        return order[a.severity] - order[b.severity];
-                      })
-                      .map((f) => (
-                        <tr key={f.id} className="clickable" onClick={() => setSelectedId(f.id)}>
-                          <td>
-                            <SevBadge severity={f.severity} />
-                          </td>
-                          <td>
-                            <div style={{ fontWeight: 600 }}>{f.title}</div>
-                            <div className="faint small mono" style={{ wordBreak: 'break-all' }}>
-                              {(f.url || f.asset || '').slice(0, 80)}
+              sortedFindings.map((f) => (
+                <div key={f.id} className="card" style={{ background: 'rgba(255,255,255,0.015)' }}>
+                  <div className="card-body col" style={{ gap: 8 }}>
+                    <div className="row-between" style={{ gap: 10, alignItems: 'flex-start' }}>
+                      <div className="row wrap" style={{ gap: 8 }}>
+                        <SevBadge severity={f.severity} />
+                        <strong style={{ fontSize: 13.5 }}>{f.title}</strong>
+                      </div>
+                      <div className="row wrap" style={{ gap: 6 }}>
+                        {f.url && /^https?:\/\//i.test(f.url) && (
+                          <a className="btn btn-sm" href={f.url} target="_blank" rel="noreferrer" title="Open finding URL">
+                            <ExternalLink size={12} />
+                          </a>
+                        )}
+                        <button type="button" className="btn btn-sm" onClick={() => setSelectedId(f.id)}>
+                          Actions
+                        </button>
+                      </div>
+                    </div>
+                    <div className="row wrap small faint" style={{ gap: 10 }}>
+                      <span>{CATEGORY_LABELS[f.category] || f.category}</span>
+                      <span>CVSS {f.cvss.toFixed(1)}</span>
+                      <span>{f.confidence} confidence</span>
+                      <span>status: {f.status}</span>
+                      <span>technique: {f.technique}</span>
+                    </div>
+                    {f.url && (
+                      <div className="mono small" style={{ wordBreak: 'break-all', color: '#9ec1ff' }}>
+                        {f.url}
+                      </div>
+                    )}
+                    <div className="row wrap" style={{ gap: 4 }}>
+                      {f.ai && <span className="badge badge-purple">AI: {f.ai.verdict}</span>}
+                      {f.reverify && (
+                        <span className={`badge ${f.reverify.ok ? 'badge-ok' : 'badge-warn'}`} title={f.reverify.note}>
+                          {f.reverify.ok ? 're-verified' : 're-check inconclusive'}
+                        </span>
+                      )}
+                      {f.duplicate?.local && <span className="badge badge-warn">seen before</span>}
+                      {f.duplicate && !f.duplicate.local && f.duplicate.matches.length > 0 && (
+                        <span className="badge badge-warn">{f.duplicate.matches.length} refs</span>
+                      )}
+                      {f.duplicate && !f.duplicate.local && f.duplicate.matches.length === 0 && <span className="badge badge-ok">unique</span>}
+                    </div>
+                    {f.description && (
+                      <div>
+                        <div className="label" style={{ marginBottom: 3 }}>
+                          Description
+                        </div>
+                        <div style={{ fontSize: 12.5, lineHeight: 1.65 }}>{f.description}</div>
+                      </div>
+                    )}
+                    {f.impact && (
+                      <div>
+                        <div className="label" style={{ marginBottom: 3 }}>
+                          Impact
+                        </div>
+                        <div className="small muted" style={{ lineHeight: 1.65 }}>
+                          {f.impact}
+                        </div>
+                      </div>
+                    )}
+                    {f.remediation && (
+                      <div>
+                        <div className="label" style={{ marginBottom: 3 }}>
+                          Remediation
+                        </div>
+                        <div className="small muted" style={{ lineHeight: 1.65 }}>
+                          {f.remediation}
+                        </div>
+                      </div>
+                    )}
+                    {f.ai && (
+                      <div className="small muted" style={{ lineHeight: 1.6 }}>
+                        <strong className="faint">AI verification ({f.ai.model}): </strong>
+                        {f.ai.verdict} · suggested severity {f.ai.severitySuggestion}
+                        {f.ai.summary ? ` — ${f.ai.summary}` : ''}
+                      </div>
+                    )}
+                    {f.reverify && (
+                      <div className="small muted">
+                        <strong className="faint">Re-verification: </strong>
+                        {f.reverify.ok ? 'confirmed' : 'inconclusive'} — {f.reverify.note}
+                      </div>
+                    )}
+                    {f.duplicate && (
+                      <div className="small muted">
+                        <strong className="faint">Duplicate check: </strong>
+                        {f.duplicate.local
+                          ? `seen before — ${f.duplicate.local.title}`
+                          : f.duplicate.matches.length
+                            ? `${f.duplicate.matches.length} public reference(s): ${f.duplicate.matches.map((m) => m.title).join('; ')}`
+                            : f.duplicate.note || 'no public match found'}
+                      </div>
+                    )}
+                    {f.chain && (f.chain.from || []).length > 0 && (
+                      <div className="small muted row" style={{ gap: 6 }}>
+                        <Link2 size={12} /> Chain combined from {f.chain.from.length} finding(s) · rule {f.chain.rule}
+                      </div>
+                    )}
+                    {f.evidence?.length > 0 && (
+                      <div className="col" style={{ gap: 8 }}>
+                        <div className="label">Evidence ({f.evidence.length})</div>
+                        {f.evidence.map((ev, i) => (
+                          <div className="evidence-block" key={i}>
+                            <div className="evidence-label">
+                              <span>{ev.label}</span>
+                              <CopyButton text={ev.content} />
                             </div>
-                          </td>
-                          <td>{CATEGORY_LABELS[f.category] || f.category}</td>
-                          <td>
-                            <span className="badge">{f.status}</span>
-                          </td>
-                          <td>
-                            <div className="row wrap" style={{ gap: 4 }}>
-                              {f.ai && <span className="badge badge-purple">AI: {f.ai.verdict}</span>}
-                              {f.reverify && (
-                                <span className={`badge ${f.reverify.ok ? 'badge-ok' : 'badge-warn'}`} title={f.reverify.note}>
-                                  {f.reverify.ok ? 're-verified' : 're-check inconclusive'}
-                                </span>
-                              )}
-                              {f.duplicate?.local && <span className="badge badge-warn">seen before</span>}
-                              {f.duplicate && !f.duplicate.local && f.duplicate.matches.length > 0 && (
-                                <span className="badge badge-warn">{f.duplicate.matches.length} refs</span>
-                              )}
-                              {f.duplicate && !f.duplicate.local && f.duplicate.matches.length === 0 && (
-                                <span className="badge badge-ok">unique</span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
+                            <pre className="evidence-pre">{ev.content}</pre>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
             )}
           </div>
         </div>
@@ -529,8 +783,6 @@ export default function AuditDetailPage() {
                 style={{
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
-                  maxHeight: 360,
-                  overflowY: 'auto',
                   background: 'rgba(0,0,0,0.25)',
                   border: '1px solid rgba(255,255,255,0.08)',
                   borderRadius: 8,
@@ -600,7 +852,13 @@ export default function AuditDetailPage() {
               <span className="row small faint" style={{ gap: 6 }}>
                 <Globe size={12} /> {logs.filter((l) => l.type === 'cmd').length} commands
               </span>
-              <a className="btn btn-sm" href={`/api/audits/${audit.id}/evidence`} target="_blank" rel="noreferrer" title="Terminal evidence image rendered from the real execution log">
+              <a
+                className="btn btn-sm"
+                href={`/api/audits/${audit.id}/evidence`}
+                target="_blank"
+                rel="noreferrer"
+                title="Terminal evidence image rendered from the real execution log"
+              >
                 <Camera size={12} /> Evidence image
               </a>
             </div>

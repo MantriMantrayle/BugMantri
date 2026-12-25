@@ -14,7 +14,7 @@ function explain(r: LlmResult): { error?: string; hint?: string } {
   } else if (!r.ok && /\b429\b/.test(r.error || '')) {
     hint = 'The model is rate-limited right now (HTTP 429). Wait a few seconds and press Test connection again.';
   } else if (!r.ok && /\b402\b/.test(r.error || '')) {
-    hint = 'The provider says the account is out of credits/quota (HTTP 402). Top up or switch to another provider in the model chain.';
+    hint = 'The provider says the account is out of credits/quota (HTTP 402). Check your provider quota or switch to another provider in the model chain.';
   } else if (!r.ok && /invalid api key|invalid_api_key|authentication|401/i.test(r.error || '')) {
     hint = 'The API key was rejected. Check that you pasted the full key for this provider / base URL.';
   } else if (!r.ok && /ENOTFOUND|ECONNREFUSED|fetch failed|timed out/i.test(r.error || '')) {

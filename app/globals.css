@@ -104,7 +104,6 @@ select {
 }
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .side-section,
-.sidebar.collapsed .wallet-card,
 .sidebar.collapsed .user-chip-text,
 .sidebar.collapsed .brand-name,
 .sidebar.collapsed .collapse-text {
@@ -208,50 +207,6 @@ select {
   background: #141419;
   color: var(--text);
 }
-.wallet-card {
-  border: 1px solid var(--border);
-  background: #101014;
-  border-radius: 11px;
-  padding: 10px 11px;
-}
-.wallet-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--text-3);
-  text-transform: uppercase;
-  font-weight: 600;
-}
-.wallet-amount {
-  font-size: 17px;
-  font-weight: 700;
-  margin-top: 6px;
-}
-.wallet-note {
-  font-size: 10.5px;
-  color: var(--text-3);
-  margin-top: 3px;
-  line-height: 1.35;
-}
-.wallet-topup {
-  margin-top: 8px;
-  width: 100%;
-  padding: 7px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: #17171d;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  display: block;
-  text-align: center;
-}
-.wallet-topup:hover {
-  background: #1d1d25;
-}
-
 .user-chip {
   display: flex;
   align-items: center;
@@ -718,7 +673,7 @@ select {
 .log-ts {
   color: #3c3c47;
   flex-shrink: 0;
-  user-select: none;
+  user-select: text;
 }
 .log-cmd {
   color: #ffb26b;
@@ -1226,4 +1181,57 @@ select {
   font-size: 12.5px;
   z-index: 100;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+
+/* Toolbox registry */
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.tool-card {
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.015);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.tool-card.installed {
+  border-color: rgba(70, 167, 88, 0.35);
+  background: rgba(70, 167, 88, 0.05);
+}
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.tool-card-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.tool-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.audit-document {
+  user-select: text;
+}
+.audit-document pre,
+.audit-document code {
+  user-select: text;
 }

@@ -4,17 +4,11 @@ import { toolReport } from '@/lib/engine/exec';
 import { knowledgeStats, searchKnowledge } from '@/lib/knowledge';
 import { getSettings } from '@/lib/settings';
 import { MODULE_LIST } from '@/lib/moduleList';
+import { TOOL_BINS } from '@/lib/toolCatalog';
 
 export const dynamic = 'force-dynamic';
 
-const TOOLS = [
-  'curl', 'python3', 'openssl', 'git', 'node',
-  'nuclei', 'subfinder', 'httpx', 'katana', 'nmap', 'dalfox', 'sqlmap', 'ffuf', 'amass',
-  'jadx', 'apktool', 'frida', 'mobsf',
-  'semgrep', 'gitleaks', 'trivy',
-  'slither', 'aderyn', 'forge',
-  'docker', 'prowler', 'tesseract',
-];
+const TOOLS = [...new Set(['tesseract', ...TOOL_BINS])];
 
 const AGENTS = [
   {

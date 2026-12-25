@@ -3,7 +3,6 @@ import * as store from '@/lib/store';
 import { guard } from '@/lib/api';
 import { hostOf } from '@/lib/helpers';
 import { ensureScheduler } from '@/lib/scheduler';
-import { getWallet } from '@/lib/wallet';
 import { userOwns } from '@/lib/tenancy';
 import type { Audit, Finding } from '@/lib/types';
 
@@ -17,7 +16,6 @@ export async function GET(req: NextRequest) {
   const audits = (await store.all<Audit>('audits')).filter((a) => userOwns(g.user.id, a));
   const ownedIds = new Set(audits.map((a) => a.id));
   const findings = (await store.all<Finding>('findings')).filter((f) => ownedIds.has(f.auditId));
-  const wallet = await getWallet(g.user.id);
 
   const vulns = findings.filter((f) => f.category !== 'recon');
   const sev = (s: string) => vulns.filter((f) => f.severity === s).length;
@@ -49,7 +47,6 @@ export async function GET(req: NextRequest) {
       criticalOpen: vulns.filter((f) => f.severity === 'critical' && f.status === 'open').length,
       newThisWeek: weekFindings.length,
       targetsScanned: new Set(audits.map((a) => hostOf(a.targetUrl))).size,
-      wallet: wallet.balance,
       severity: {
         critical: sev('critical'),
         high: sev('high'),

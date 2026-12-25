@@ -82,7 +82,6 @@ export async function POST(req: NextRequest) {
     await store.replaceAll('assets', (await store.all<Asset>('assets')).filter((a) => !mineIds.has(a.auditId)));
     await store.replaceAll('schedules', (await store.all<Schedule>('schedules')).filter((s) => s.userId !== target.id));
     await store.replaceAll('settings', (await store.all<{ id: string }>('settings')).filter((s) => s.id !== target.id));
-    await store.replaceAll('wallets', (await store.all<{ id: string }>('wallets')).filter((w) => w.id !== target.id));
     await store.replaceAll('inference', (await store.all<InferenceLog>('inference')).filter((l) => l.userId !== target.id));
     await store.replaceAll('codereviews', (await store.all<{ userId?: string }>('codereviews')).filter((r) => r.userId !== target.id));
   } else {

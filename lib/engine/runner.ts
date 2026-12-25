@@ -5,19 +5,17 @@ import * as store from '../store';
 import { logDir } from '../store';
 import { getSettings } from '../settings';
 import { nowIso, uid } from '../helpers';
-import type { Audit, Asset, Finding, LogEntry, Severity, Wallet } from '../types';
+import type { Audit, Asset, Finding, LogEntry, Severity } from '../types';
 import type { CheckContext, CheckModule, NewFinding } from './context';
 import { createContext } from './context';
 import { HttpClient } from './http';
-import { MODULES, DEFAULT_MODULE_FLAGS } from './checks';
+import { MODULES } from './checks';
 import { correlateFindings } from './correlate';
 import { runExploitAgent } from './agent';
 import { checkDuplicate } from './duplicate';
 import { llmConfigured, poolSize, summarizeAuditAI, triageFindingAI } from '../llm';
 import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
-import { getWallet, saveWallet } from '../wallet';
-import { loadLegacyOwnerId } from '../tenancy';
 import { buildTemplateReport } from './report';
 import { logActivity } from '../activity';
 
@@ -129,9 +127,8 @@ export class Runner {
         );
       }
 
-      const selected = MODULES.filter(
-        (m) => (auditInput.options?.modules?.[m.id] ?? DEFAULT_MODULE_FLAGS[m.id] ?? true) !== false
-      );
+      // Every technique always runs — nothing is opt-in or hidden behind a checkbox.
+      const selected = MODULES;
       const techniques: TechState[] = MODULES.map((m) => ({
         id: m.id,
         name: m.name,
@@ -156,7 +153,6 @@ export class Runner {
         durationMs: undefined,
         error: undefined,
         summary: undefined,
-        creditUsed: undefined,
         requestCount: undefined,
         scope,
         techniques,
@@ -427,18 +423,6 @@ export class Runner {
         }
       }
 
-      // 6. Wallet (simulated credits, per user)
-      const walletOwner = auditInput.userId || (await loadLegacyOwnerId()) || 'default';
-      const creditUsed = Number((http.requestCount * 0.002).toFixed(4));
-      try {
-        const w = await getWallet(walletOwner);
-        w.balance = Math.max(0, Number((w.balance - creditUsed).toFixed(4)));
-        w.spent = Number(((w.spent || 0) + creditUsed).toFixed(4));
-        await saveWallet(walletOwner, w);
-      } catch {
-        /* non-fatal */
-      }
-
       const finalStatus = aborted() ? 'stopped' : 'completed';
       await patchAudit({
         status: finalStatus,
@@ -447,7 +431,6 @@ export class Runner {
         finishedAt: nowIso(),
         durationMs: Date.now() - startMs,
         techniques: techniques.map((t) => ({ ...t })),
-        creditUsed,
         requestCount: http.requestCount,
         summary: summaryText,
       });
@@ -468,7 +451,7 @@ export class Runner {
       log(
         finalStatus === 'completed' ? 'done' : 'info',
         finalStatus === 'completed'
-          ? `Audit completed in ${Math.round((Date.now() - startMs) / 1000)}s — ${findings.length} finding(s), ${http.requestCount} HTTP request(s), $${creditUsed} simulated credit used`
+          ? `Audit completed in ${Math.round((Date.now() - startMs) / 1000)}s — ${findings.length} finding(s), ${http.requestCount} HTTP request(s)`
           : `Audit stopped after ${Math.round((Date.now() - startMs) / 1000)}s — ${findings.length} finding(s)`
       );
       bus().emit(`audit:${auditId}`, { type: 'done', status: finalStatus });

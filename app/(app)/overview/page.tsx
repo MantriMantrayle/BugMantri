@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, Plus, ListChecks, ShieldAlert, Globe, Wallet, ArrowRight, Clock } from 'lucide-react';
+import { Search, Plus, ListChecks, ShieldAlert, Globe, ArrowRight, Clock, Activity } from 'lucide-react';
 import { cvssBand, formatDuration, timeAgo, severityColor } from '@/lib/helpers';
 import { StatusBadge, Empty } from '@/components/ui';
 
@@ -13,7 +13,6 @@ interface Stats {
   criticalOpen: number;
   newThisWeek: number;
   targetsScanned: number;
-  wallet: number;
   severity: Record<string, number>;
   status: { completed: number; running: number; failed: number; stopped: number };
   avgDurationMs: number;
@@ -127,15 +126,10 @@ export default function OverviewPage() {
             <Globe size={15} className="stat-icon" />
           </div>
           <div className="stat-card">
-            <div className="stat-label">Wallet</div>
-            <div className="row" style={{ alignItems: 'baseline', gap: 8 }}>
-              <div className="stat-value">{stats ? `$${stats.wallet.toFixed(2)}` : '—'}</div>
-              <span className="small faint">available</span>
-            </div>
-            <Link href="/wallet" className="stat-foot link" style={{ display: 'inline-block' }}>
-              Top up →
-            </Link>
-            <Wallet size={15} className="stat-icon" />
+            <div className="stat-label">New this week</div>
+            <div className="stat-value">{stats?.newThisWeek ?? '—'}</div>
+            <div className="stat-foot">vulnerabilities discovered in 7 days</div>
+            <Activity size={15} className="stat-icon" />
           </div>
         </div>
 
@@ -166,7 +160,6 @@ export default function OverviewPage() {
                     <div className="sev-bar">
                       <span style={{ width: `${pct}%`, background: color }} />
                     </div>
-                    <span className="faint small">–</span>
                     <div className="sev-count">{count}</div>
                   </div>
                 );

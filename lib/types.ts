@@ -74,7 +74,6 @@ export interface Audit {
   durationMs?: number;
   summary?: string;
   error?: string;
-  creditUsed?: number;
   requestCount?: number;
   trigger?: 'manual' | 'schedule' | 'continuous';
   report?: string;
@@ -337,13 +336,6 @@ export interface FindingFeedback {
   correctSeverity?: string;
   note?: string;
   createdAt: string;
-}
-
-export interface Wallet {
-  balance: number;
-  currency: string;
-  topups: { at: string; amount: number; note: string }[];
-  spent: number;
 }
 
 export interface InferenceLog {

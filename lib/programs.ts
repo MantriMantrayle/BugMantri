@@ -422,7 +422,6 @@ async function syncBountyTargets(state: SyncState): Promise<{ result: SyncResult
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/bugcrowd_data.json', 'bugcrowd'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/intigriti_data.json', 'intigriti'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/yeswehack_data.json', 'yeswehack'],
-    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/federacy_data.json', 'federacy'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/hackerone_data.json', 'hackerone'],
   ];
   let platformsOk = 0;

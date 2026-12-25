@@ -227,7 +227,7 @@ export default function LandingPage() {
           <h2 className="land-h2">Free. No paid API required.</h2>
           <p className="land-p">
             BugMantri runs on open-source tools and the model key you already have — a free DeepSeek key or a local
-            Ollama model. The wallet in the UI simply tracks simulated usage.
+            Ollama model. BugMantri itself is free — no subscription, no wallet, no paid API required.
           </p>
           <div className="land-grid">
             <div className="land-card" style={{ borderColor: '#2c2c36' }}>
@@ -240,12 +240,12 @@ export default function LandingPage() {
               </div>
               <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {[
-                  'All 12 scan techniques + attack graph',
+                  'All 16 scan techniques + attack graph',
                   'Unlimited audits & continuous schedules',
                   'AI triage with your own DeepSeek / OpenRouter key',
                   'Duplicate search across public reports',
                   'Code reviews for public GitHub repos',
-                  'Virtual wallet, request log & evidence',
+                  'Live console, request log & evidence',
                 ].map((t) => (
                   <li key={t} className="row" style={{ gap: 8, fontSize: 12.5 }}>
                     <Check size={14} color="#46a758" /> {t}
@@ -272,8 +272,8 @@ export default function LandingPage() {
                 Your <span className="faint" style={{ fontSize: 13, fontWeight: 500 }}>server</span>
               </div>
               <p style={{ marginTop: 14 }}>
-                Deploy on Render / Vercel / your own VM. Data is stored in plain files on the host — no external
-                database or subscription.
+                Deploy on Render / Vercel / your own VM. Data is stored in Postgres (Neon) or plain files on the
+                host — no subscription.
               </p>
               <div className="row" style={{ gap: 8, marginTop: 12 }}>
                 <Lock size={14} color="#ff8a3d" />
@@ -319,11 +319,11 @@ export default function LandingPage() {
             },
             {
               q: 'Does it track which bug bounty programs changed?',
-              a: 'Yes — the Program Monitor aggregates programs and scope changes across HackerOne, Bugcrowd, Intigriti, YesWeHack, Federacy, Immunefi, HackenProof and more (bountyindex.in, bugbounty.fyi, disclose.io, bugbountydirectory.com) plus self-hosted security.txt watches, and lets you start an audit straight from a changed target.',
+              a: 'Yes — the Program Monitor aggregates programs and scope changes across HackerOne, Bugcrowd, Intigriti, YesWeHack and other platforms (via bounty-targets-data and bountyindex.in), the disclose.io VDP database (bugbounty.fyi, bugbountydirectory.com) plus self-hosted security.txt watches, and lets you start an audit straight from a changed target.',
             },
             {
               q: 'Can other people use my instance with their own API keys?',
-              a: 'Yes. Every user signs up, gets their own dashboard, audits, findings, wallet and settings, and connects their own LLM provider key — TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, or local Ollama.',
+              a: 'Yes. Every user signs up, gets their own dashboard, audits, findings, documents and settings, and connects their own LLM provider key — TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, or local Ollama.',
             },
           ].map((f) => (
             <div className="faq-item" key={f.q}>

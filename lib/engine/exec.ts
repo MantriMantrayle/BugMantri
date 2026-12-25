@@ -130,6 +130,13 @@ export async function hasTool(name: string): Promise<boolean> {
 
 export async function toolReport(names: string[]): Promise<Record<string, boolean>> {
   const out: Record<string, boolean> = {};
-  for (const n of names) out[n] = await hasTool(n);
+  const queue = [...new Set(names)];
+  const workers = Array.from({ length: Math.min(16, queue.length) }, async () => {
+    while (queue.length) {
+      const n = queue.shift()!;
+      out[n] = await hasTool(n);
+    }
+  });
+  await Promise.all(workers);
   return out;
 }

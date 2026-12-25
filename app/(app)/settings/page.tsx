@@ -46,6 +46,7 @@ interface ProxyTestRow {
 export default function SettingsPage() {
   const [s, setS] = useState<SettingsShape | null>(null);
   const [tools, setTools] = useState<Record<string, boolean> | null>(null);
+  const [toolTotals, setToolTotals] = useState<{ installed: number; serverTools: number; catalog: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -70,7 +71,11 @@ export default function SettingsPage() {
       .catch(() => undefined);
     fetch('/api/tools')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setTools(d.tools))
+      .then((d) => {
+        if (!d) return;
+        setTools(d.tools);
+        if (d.totals) setToolTotals(d.totals);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -319,8 +324,10 @@ export default function SettingsPage() {
 
   const requiredTools = ['curl', 'openssl', 'python3', 'git', 'node'];
   const optionalTools = [
-    'nuclei', 'subfinder', 'httpx', 'katana', 'dnsx', 'naabu', 'nmap', 'dalfox', 'sqlmap', 'ffuf', 'amass',
-    'jadx', 'apktool', 'frida', 'mobsf', 'semgrep', 'gitleaks', 'trivy', 'slither', 'forge', 'docker', 'prowler', 'burpsuite', 'aderyn',
+    'nuclei', 'subfinder', 'httpx', 'katana', 'dnsx', 'naabu', 'tlsx', 'nmap', 'masscan', 'dalfox', 'sqlmap', 'ffuf', 'feroxbuster', 'gobuster',
+    'dirsearch', 'nikto', 'whatweb', 'wafw00f', 'arjun', 'amass', 'tcpdump', 'tshark', 'hydra', 'john', 'hashcat', 'testssl.sh', 'jwt_tool',
+    'jadx', 'apktool', 'frida', 'mobsf', 'objection', 'semgrep', 'gitleaks', 'trufflehog', 'trivy', 'grype', 'syft', 'checkov',
+    'slither', 'forge', 'docker', 'prowler', 'secretsdump.py', 'scout', 'smbclient', 'burpsuite', 'aderyn',
   ];
 
   return (
@@ -876,11 +883,23 @@ export default function SettingsPage() {
               )}
             </div>
             <Notice>
-              The Docker image installs the full security toolkit automatically (<span className="mono">scripts/install-tools.sh</span>): nuclei, httpx, katana,
-              subfinder, naabu, dnsx, nmap, dalfox, sqlmap, ffuf, amass, jadx, apktool, frida, mobsf, semgrep, gitleaks, trivy, slither, forge, docker CLI,
-              prowler and a burpsuite launcher. Optional tools are skipped gracefully when missing. Note: <strong>aderyn</strong> has been retired upstream (no
-              official Linux binaries are published any more); <strong>burpsuite</strong> is a desktop GUI whose jar downloads on first use.
+              The Docker image installs its security toolkit automatically (<span className="mono">scripts/install-tools.sh</span>): ProjectDiscovery tools
+              (nuclei, subfinder, httpx, katana, dnsx, naabu, tlsx, asnmap, alterx…), nmap, masscan, whatweb, nikto, feroxbuster, gobuster, dirsearch,
+              wafw00f, arjun, dalfox, sqlmap, ffuf, tcpdump, tshark, hydra, john, hashcat, testssl.sh, jwt_tool, jadx, apktool, frida, mobsf, semgrep,
+              gitleaks, trufflehog, trivy, grype, syft, checkov, slither, forge, docker CLI, prowler, kubectl-adjacent cloud tools and more. Optional tools
+              are skipped gracefully when missing. Note: <strong>aderyn</strong> has been retired upstream (no official Linux binaries are published any
+              more); <strong>burpsuite</strong> is a desktop GUI whose jar downloads on first use.
             </Notice>
+            <div className="row wrap" style={{ gap: 10 }}>
+              <Link href="/toolbox" className="btn btn-sm">
+                <Terminal size={12} /> Open the full Toolbox registry
+              </Link>
+              {toolTotals && (
+                <span className="small faint">
+                  {toolTotals.installed} of {toolTotals.serverTools} server CLI tools installed · {toolTotals.catalog} tools catalogued
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

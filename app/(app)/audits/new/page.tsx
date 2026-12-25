@@ -4,7 +4,6 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Sparkles, Loader2, Plus, X, Rocket, ShieldCheck, Info } from 'lucide-react';
-import { MODULE_LIST } from '@/lib/moduleList';
 import type { ScopeConfig } from '@/lib/types';
 import { Notice } from '@/components/ui';
 
@@ -24,9 +23,6 @@ function NewAuditPageInner() {
   const [scopeError, setScopeError] = useState('');
   const [newIn, setNewIn] = useState('');
   const [newOut, setNewOut] = useState('');
-  const [modules, setModules] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(MODULE_LIST.map((m) => [m.id, true]))
-  );
   const [concurrency, setConcurrency] = useState(2);
   const [maxCrawl, setMaxCrawl] = useState(10);
   const [proxyUrl, setProxyUrl] = useState('');
@@ -161,7 +157,6 @@ function NewAuditPageInner() {
           outOfScopeText,
           scope: scope || undefined,
           options: {
-            modules,
             concurrency,
             maxCrawlUrls: maxCrawl,
             useAgent,
@@ -190,7 +185,7 @@ function NewAuditPageInner() {
             <ArrowLeft size={12} /> Audits
           </Link>
           <div className="page-title">New audit</div>
-          <div className="page-sub">Give BugMantri the target and the scope — it plans and runs every technique on the server.</div>
+          <div className="page-sub">Give BugMantri the target and the scope — it runs every technique automatically on the server (recon, web, injection, IDOR, CAPTCHA, TLS, nuclei, AI agent and more), no checkboxes needed.</div>
         </div>
       </div>
 
@@ -386,35 +381,7 @@ function NewAuditPageInner() {
           <div className="card">
             <div className="card-head">
               <div>
-                <div className="card-title">3 · Techniques</div>
-                <div className="card-sub">Each technique runs as its own module. Results from all of them are linked in the attack graph.</div>
-              </div>
-            </div>
-            <div className="card-body">
-              <div className="tech-grid">
-                {MODULE_LIST.map((m) => (
-                  <label key={m.id} className={`module-toggle ${modules[m.id] ? 'on' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={!!modules[m.id]}
-                      onChange={(e) => setModules((prev) => ({ ...prev, [m.id]: e.target.checked }))}
-                    />
-                    <span>
-                      <span className="module-name">{m.name}</span>
-                      <span className="module-desc" style={{ display: 'block' }}>
-                        {m.description}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-head">
-              <div>
-                <div className="card-title">4 · IDOR test accounts (optional)</div>
+                <div className="card-title">3 · IDOR test accounts (optional)</div>
                 <div className="card-sub">
                   IDOR testing signs in as two accounts (A and B) and checks whether B can read A&apos;s objects. Leave these empty and BugMantri registers both accounts automatically with temporary mail (smailpro first, then tempmail.ai → emailnator → internxt → openinbox → mail.tm / Guerrilla Mail, switching provider if the target rejects temporary addresses). Or type two existing accounts on the target to sign in with those instead.
                 </div>
@@ -476,7 +443,7 @@ function NewAuditPageInner() {
           <div className="card">
             <div className="card-head">
               <div>
-                <div className="card-title">5 · Engine options & authorisation</div>
+                <div className="card-title">4 · Engine options & authorisation</div>
               </div>
             </div>
             <div className="card-body col" style={{ gap: 12 }}>
