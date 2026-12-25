@@ -4,6 +4,7 @@ import { guard, readJson } from '@/lib/api';
 import { createAudit, type CreateAuditInput } from '@/lib/audits';
 import { getRunner } from '@/lib/engine/runner';
 import { ensureScheduler } from '@/lib/scheduler';
+import { userOwns } from '@/lib/tenancy';
 import type { Audit, Finding } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -12,8 +13,10 @@ export async function GET(req: NextRequest) {
   const g = guard(req);
   if (g.response) return g.response;
   ensureScheduler();
-  const audits = await store.all<Audit>('audits');
-  const findings = await store.all<Finding>('findings');
+  const allAudits = await store.all<Audit>('audits');
+  const audits = allAudits.filter((a) => userOwns(g.user.id, a));
+  const ownedIds = new Set(audits.map((a) => a.id));
+  const findings = (await store.all<Finding>('findings')).filter((f) => ownedIds.has(f.auditId));
   const runner = getRunner();
   const list = audits
     .map((a) => {

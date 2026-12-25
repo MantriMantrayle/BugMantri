@@ -16,17 +16,17 @@ export interface LlmResult {
   model: string;
 }
 
-export async function llmConfigured(): Promise<boolean> {
-  const s = await getSettings();
+export async function llmConfigured(userId?: string): Promise<boolean> {
+  const s = await getSettings(userId);
   return Boolean(s.llm.apiKey && s.llm.baseUrl && s.llm.model);
 }
 
 export async function llmChat(
   purpose: string,
   messages: ChatMessage[],
-  opts: { auditId?: string; temperature?: number; maxTokens?: number; timeoutMs?: number } = {}
+  opts: { auditId?: string; userId?: string; temperature?: number; maxTokens?: number; timeoutMs?: number } = {}
 ): Promise<LlmResult> {
-  const s = await getSettings();
+  const s = await getSettings(opts.userId);
   const model = s.llm.model || 'deepseek-chat';
   const started = Date.now();
 
@@ -35,6 +35,7 @@ export async function llmChat(
       id: uid(),
       at: nowIso(),
       auditId: opts.auditId,
+      userId: opts.userId,
       purpose,
       model,
       promptTokens,
@@ -166,7 +167,8 @@ function extractJson<T>(content: string, fallback: T): T {
 
 export async function analyzeScopeAI(
   text: string,
-  targetUrl: string
+  targetUrl: string,
+  userId?: string
 ): Promise<{ inScope: string[]; outOfScope: string[]; notes: string } | null> {
   const r = await llmChat(
     'scope-analysis',
@@ -178,7 +180,7 @@ export async function analyzeScopeAI(
       },
       { role: 'user', content: `Target URL: ${targetUrl}\n\nProgram text:\n${text.slice(0, 12_000)}` },
     ],
-    { maxTokens: 1500, timeoutMs: 60_000 }
+    { userId, maxTokens: 1500, timeoutMs: 60_000 }
   );
   if (!r.ok) return null;
   const parsed = extractJson<{ inScope?: string[]; outOfScope?: string[]; notes?: string }>(r.content, {});
@@ -216,7 +218,7 @@ export async function triageFindingAI(
         content: `Target: ${audit.targetUrl}\nFinding: ${finding.title}\nCategory: ${finding.category}\nReported severity: ${finding.severity} (CVSS ${finding.cvss})\nDescription: ${finding.description}\n\nEvidence:\n${evidence.slice(0, 6000)}`,
       },
     ],
-    { auditId: audit.id, maxTokens: 1500, timeoutMs: 70_000 }
+    { auditId: audit.id, userId: audit.userId, maxTokens: 1500, timeoutMs: 70_000 }
   );
   if (!r.ok) return null;
   const parsed = extractJson<{
@@ -260,7 +262,7 @@ export async function summarizeAuditAI(audit: Audit, findings: Finding[]): Promi
         content: `Target: ${audit.targetUrl}\nScope: ${audit.scope.inScope.join(', ') || 'n/a'}\nFindings:\n${list || 'No findings'}`,
       },
     ],
-    { auditId: audit.id, maxTokens: 1200, timeoutMs: 70_000 }
+    { auditId: audit.id, userId: audit.userId, maxTokens: 1200, timeoutMs: 70_000 }
   );
   return r.ok && r.content.trim() ? r.content.trim() : null;
 }

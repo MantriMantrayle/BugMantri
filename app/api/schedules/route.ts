@@ -5,6 +5,7 @@ import { nowIso, uid } from '@/lib/helpers';
 import { normalizeTargetUrl } from '@/lib/audits';
 import { ensureScheduler } from '@/lib/scheduler';
 import type { AuditOptions, Schedule } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest) {
   const g = guard(req);
   if (g.response) return g.response;
   ensureScheduler();
-  const schedules = await store.all<Schedule>('schedules');
+  const schedules = (await store.all<Schedule>('schedules')).filter((s) => userOwns(g.user.id, s));
   schedules.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return Response.json({ schedules });
 }
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
     const interval = Math.max(1, Math.min(43_200, Math.round(Number(body.intervalMinutes) || 60)));
     const schedule: Schedule = {
       id: uid(),
+      userId: g.user.id,
       name: (body.name || '').trim() || `Continuous — ${new URL(targetUrl).hostname}`,
       targetUrl,
       scopeText: body.scopeText || '',

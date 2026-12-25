@@ -2,6 +2,8 @@ import { NextRequest } from 'next/server';
 import { guard } from '@/lib/api';
 import { bus } from '@/lib/engine/runner';
 import * as store from '@/lib/store';
+import { userOwns } from '@/lib/tenancy';
+import type { Audit } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -18,6 +20,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const g = guard(req);
   if (g.response) return g.response;
   const { id } = await params;
+  const audit = (await store.all<Audit>('audits')).find((a) => a.id === id);
+  if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Audit not found' }, { status: 404 });
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

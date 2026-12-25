@@ -38,6 +38,7 @@ export interface AuditOptions {
   maxCrawlUrls?: number;
   useAgent?: boolean;
   agentSteps?: number | null;
+  useIdor?: boolean;
 }
 
 export type AuditStatus = 'queued' | 'running' | 'completed' | 'failed' | 'stopped';
@@ -158,9 +159,16 @@ export interface LlmSettings {
   model: string;
 }
 
+export interface ProxyConfig {
+  mode: 'direct' | 'single' | 'rotate';
+  url: string;
+  proxies: string[];
+  cooldownSec: number;
+}
+
 export interface Settings {
   llm: LlmSettings;
-  proxy: { mode: 'direct' | 'proxy'; url: string };
+  proxy: ProxyConfig;
   userAgent: string;
   agent: { enabled: boolean; maxSteps: number };
 }
@@ -176,6 +184,7 @@ export interface InferenceLog {
   id: string;
   at: string;
   auditId?: string;
+  userId?: string;
   purpose: string;
   model: string;
   promptTokens?: number;
@@ -187,6 +196,7 @@ export interface InferenceLog {
 
 export interface Schedule {
   id: string;
+  userId?: string;
   name: string;
   targetUrl: string;
   scopeText: string;
@@ -237,9 +247,57 @@ export const CATEGORY_LABELS: Record<string, string> = {
   traversal: 'Path Traversal',
   ssrf: 'SSRF',
   csrf: 'CSRF',
+  idor: 'IDOR',
   agent: 'AI Agent',
   exposures: 'Exposure',
   graphql: 'GraphQL',
   nuclei: 'Nuclei',
   chain: 'Chain',
 };
+
+// ---------- Program monitor (HuntDeck-style target change tracking) ----------
+export interface Program {
+  id: string;
+  source: string;
+  platform: string;
+  slug: string;
+  name: string;
+  url?: string;
+  kind?: string;
+  bounty: boolean;
+  minBounty?: number | null;
+  maxBounty?: number | null;
+  currency?: string;
+  status?: string;
+  targetsInScope?: number;
+  hash: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  removed?: boolean;
+  removedAt?: string;
+}
+
+export interface ProgramEvent {
+  id: string;
+  at: string;
+  source: string;
+  platform?: string;
+  programId?: string;
+  name: string;
+  url?: string;
+  type: 'added' | 'removed' | 'updated' | 'scope_added' | 'scope_removed' | 'info';
+  detail: string;
+  quote?: string;
+}
+
+export interface WatchDomain {
+  id: string;
+  domain: string;
+  addedBy?: string;
+  lastHash?: string;
+  lastCheckedAt?: string;
+  status?: 'ok' | 'no-securitytxt' | 'error';
+  contact?: string;
+  policy?: string;
+  error?: string;
+}

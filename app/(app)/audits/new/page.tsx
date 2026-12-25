@@ -1,19 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Sparkles, Loader2, Plus, X, Rocket, ShieldCheck, Info } from 'lucide-react';
 import { MODULE_LIST } from '@/lib/moduleList';
 import type { ScopeConfig } from '@/lib/types';
 import { Notice } from '@/components/ui';
 
-export default function NewAuditPage() {
+function NewAuditPageInner() {
   const router = useRouter();
-  const [name, setName] = useState('');
-  const [targetUrl, setTargetUrl] = useState('');
-  const [description, setDescription] = useState('');
-  const [scopeText, setScopeText] = useState('');
+  const searchParams = useSearchParams();
+  const [name, setName] = useState(searchParams.get('name') || '');
+  const [targetUrl, setTargetUrl] = useState(searchParams.get('target') || '');
+  const [description, setDescription] = useState(searchParams.get('description') || '');
+  const [scopeText, setScopeText] = useState(searchParams.get('scope') || '');
   const [outOfScopeText, setOutOfScopeText] = useState('');
   const [scope, setScope] = useState<ScopeConfig | null>(null);
   const [useAi, setUseAi] = useState(true);
@@ -446,5 +447,13 @@ export default function NewAuditPage() {
         </form>
       </div>
     </>
+  );
+}
+
+export default function NewAuditPage() {
+  return (
+    <Suspense fallback={<div className="page-content" style={{ paddingTop: 28, color: 'var(--text-3)' }}>Loading…</div>}>
+      <NewAuditPageInner />
+    </Suspense>
   );
 }

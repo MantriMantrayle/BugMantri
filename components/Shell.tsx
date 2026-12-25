@@ -21,6 +21,7 @@ import {
   Bug,
   Plus,
   BookOpen,
+  Radar,
 } from 'lucide-react';
 
 const SECTIONS = [
@@ -46,7 +47,10 @@ const SECTIONS = [
   },
   {
     label: 'Intelligence',
-    items: [{ href: '/arsenal', label: 'Arsenal & Knowledge', icon: BookOpen }],
+    items: [
+      { href: '/programs', label: 'Program Monitor', icon: Radar },
+      { href: '/arsenal', label: 'Arsenal & Knowledge', icon: BookOpen },
+    ],
   },
   {
     label: 'Account',

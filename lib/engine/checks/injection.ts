@@ -22,7 +22,7 @@ export const xssModule: CheckModule = {
   name: 'Cross-Site Scripting (Reflected)',
   description: 'Injects harmless HTML/JS markers into every discovered parameter and checks for unencoded reflection.',
   run: async (ctx) => {
-    const params = paramList(ctx, 8);
+    const params = paramList(ctx, 10);
     if (params.length === 0) {
       ctx.log('info', 'XSS: no parameters discovered — skipping reflection probes');
       return;
@@ -31,7 +31,7 @@ export const xssModule: CheckModule = {
     for (const param of params) {
       if (ctx.signal.aborted) break;
       for (const payload of XSS_PAYLOADS) {
-        if (tested >= 14) break;
+        if (tested >= 24) break;
         const url = withParam(param, payload);
         if (!url) continue;
         tested++;
@@ -68,7 +68,7 @@ export const xssModule: CheckModule = {
           break;
         }
       }
-      if (tested >= 14) break;
+      if (tested >= 24) break;
     }
     ctx.log('info', `XSS: tested ${tested} parameter/payload combinations`);
   },

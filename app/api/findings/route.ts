@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import * as store from '@/lib/store';
 import { guard } from '@/lib/api';
 import type { Audit, Finding } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,9 +17,9 @@ export async function GET(req: NextRequest) {
   const category = sp.get('category');
   const q = (sp.get('q') || '').toLowerCase();
 
-  const audits = await store.all<Audit>('audits');
+  const audits = (await store.all<Audit>('audits')).filter((a) => userOwns(g.user.id, a));
   const auditById = new Map(audits.map((a) => [a.id, a]));
-  let findings = await store.all<Finding>('findings');
+  let findings = (await store.all<Finding>('findings')).filter((f) => auditById.has(f.auditId));
   if (auditId) findings = findings.filter((f) => f.auditId === auditId);
   if (severity && severity !== 'all') findings = findings.filter((f) => f.severity === severity);
   if (category && category !== 'all') findings = findings.filter((f) => f.category === category);

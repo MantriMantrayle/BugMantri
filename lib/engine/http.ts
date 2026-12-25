@@ -1,4 +1,5 @@
 import { execCmd, shellQuote } from './exec';
+import { isBlockedResponse, maskProxy, ProxyRotator } from './proxy';
 
 export interface HttpResult {
   url: string;
@@ -10,6 +11,7 @@ export interface HttpResult {
   ms: number;
   cmd: string;
   error?: string;
+  proxyUsed?: string;
 }
 
 export interface HttpRequestOptions {
@@ -35,7 +37,6 @@ export function parseCurlOutput(output: string): {
   let headerMap: Record<string, string> = {};
   let setCookies: string[] = [];
 
-  // Skip possible leading blank lines
   rest = rest.replace(/^[\r\n]+/, '');
 
   // Parse one or more HTTP header blocks (100-continue, redirects with -L, etc.)
@@ -84,6 +85,7 @@ export class HttpClient {
   private proxyUrl?: string;
   private userAgent: string;
   private signal?: AbortSignal;
+  private rotator?: ProxyRotator;
 
   constructor(opts: {
     log: CmdLogger;
@@ -91,12 +93,20 @@ export class HttpClient {
     userAgent?: string;
     signal?: AbortSignal;
     maxRequests?: number;
+    rotator?: ProxyRotator;
   }) {
     this.log = opts.log;
     this.proxyUrl = opts.proxyUrl;
     this.userAgent = opts.userAgent || 'Mozilla/5.0 (compatible; BugMantri/1.0)';
     this.signal = opts.signal;
     this.maxRequests = opts.maxRequests ?? 300;
+    this.rotator = opts.rotator;
+  }
+
+  /** Proxy that the next request would use (for helper code such as the IDOR tester). */
+  pickProxy(): string | undefined {
+    if (this.rotator) return this.rotator.pick() || undefined;
+    return this.proxyUrl;
   }
 
   async request(url: string, opts: HttpRequestOptions = {}): Promise<HttpResult> {
@@ -114,67 +124,110 @@ export class HttpClient {
       };
     }
     this.requestCount++;
+
     const method = (opts.method || 'GET').toUpperCase();
     const timeoutSec = opts.timeoutSec ?? 15;
-    const args: string[] = [
-      '-sS',
-      '-k',
-      '-i',
-      '--compressed',
-      '--max-time',
-      String(timeoutSec),
-      '--connect-timeout',
-      '8',
-      '--max-filesize',
-      '600000',
-      '-A',
-      this.userAgent,
-      '-X',
-      method,
-    ];
-    if (!opts.follow) args.push('--max-redirs', '0');
-    if (opts.follow) args.push('-L');
-    if (this.proxyUrl) args.push('-x', this.proxyUrl);
-
     const headers: Record<string, string> = { ...(opts.headers || {}) };
-    for (const [k, v] of Object.entries(headers)) {
-      if (v === undefined || v === null) continue;
-      args.push('-H', `${k}: ${v}`);
-    }
-    if (opts.body !== undefined) {
-      args.push('--data-raw', opts.body);
-    }
-    args.push(url);
 
-    const cmdDisplay = ['curl', ...args]
-      .map((a) => (/^[a-zA-Z0-9_./:=@%+,-]+$/.test(a) ? a : shellQuote(a)))
-      .join(' ');
-    this.log('cmd', cmdDisplay);
+    const excluded: string[] = [];
+    const maxAttempts = this.rotator && this.rotator.size > 1 ? 3 : 1;
+    let last: HttpResult | null = null;
 
-    const res = await execCmd('curl', args, { timeoutMs: (timeoutSec + 4) * 1000, signal: this.signal });
-    const parsed = parseCurlOutput(res.stdout);
-    const err = res.code !== 0 ? (res.stderr || `curl exited ${res.code}`).trim().slice(0, 500) : undefined;
-    if (res.stderr && !err) {
-      // harmless stderr warnings still worth noting in debug logs
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const proxy = this.rotator ? this.rotator.pick(excluded) || undefined : this.proxyUrl;
+      const args: string[] = [
+        '-sS',
+        '-k',
+        '-i',
+        '--compressed',
+        '--max-time',
+        String(timeoutSec),
+        '--connect-timeout',
+        '8',
+        '--max-filesize',
+        '600000',
+        '-A',
+        this.userAgent,
+        '-X',
+        method,
+      ];
+      if (!opts.follow) args.push('--max-redirs', '0');
+      if (opts.follow) args.push('-L');
+      if (proxy) args.push('-x', proxy);
+
+      for (const [k, v] of Object.entries(headers)) {
+        if (v === undefined || v === null) continue;
+        args.push('-H', `${k}: ${v}`);
+      }
+      if (opts.body !== undefined) {
+        args.push('--data-raw', opts.body);
+      }
+      args.push(url);
+
+      const cmdDisplay = ['curl', ...args]
+        .map((a) => (/^[a-zA-Z0-9_./:=@%+,-]+$/.test(a) ? a : shellQuote(a)))
+        .join(' ');
+      this.log('cmd', cmdDisplay);
+
+      const res = await execCmd('curl', args, { timeoutMs: (timeoutSec + 4) * 1000, signal: this.signal });
+      const parsed = parseCurlOutput(res.stdout);
+      const err = res.code !== 0 ? (res.stderr || `curl exited ${res.code}`).trim().slice(0, 500) : undefined;
+
+      const result: HttpResult = {
+        url,
+        status: parsed.status,
+        headers: parsed.headers,
+        setCookies: parsed.setCookies,
+        rawHeaders: parsed.rawHeaders,
+        body: parsed.body,
+        ms: res.durationMs,
+        cmd: cmdDisplay,
+        error: err,
+        proxyUsed: proxy,
+      };
+
+      // Rotation logic: if this IP got blocked or the proxy failed, mark it and try the next one.
+      if (this.rotator && proxy && this.rotator.size > 1 && attempt < maxAttempts) {
+        if (err) {
+          this.rotator.reportError(proxy);
+          excluded.push(proxy);
+          last = result;
+          continue;
+        }
+        const blocked = isBlockedResponse(result.status, result.headers, result.body);
+        if (blocked) {
+          this.rotator.reportBlocked(proxy, blocked);
+          excluded.push(proxy);
+          last = result;
+          continue;
+        }
+      }
+      if (this.rotator && proxy && !err) this.rotator.reportOk(proxy);
+
+      if (err) {
+        this.log('error', `${method} ${url} — ${err}`);
+      } else {
+        const via = proxy && this.rotator ? ` via ${maskProxy(proxy)}` : '';
+        this.log('out', `${method} ${url}${via} → HTTP ${parsed.status} (${parsed.body.length} bytes, ${res.durationMs}ms)`);
+      }
+      return result;
     }
-    if (err) {
-      this.log('error', `${method} ${url} — ${err}`);
-    } else {
-      this.log(
-        'out',
-        `${method} ${url} → HTTP ${parsed.status} (${parsed.body.length} bytes, ${res.durationMs}ms)`
-      );
+
+    if (last) {
+      this.log('error', `${method} ${url} — ${last.error || `HTTP ${last.status}`} (all proxies tried)`);
+      return last;
     }
+
     return {
       url,
-      status: parsed.status,
-      headers: parsed.headers,
-      setCookies: parsed.setCookies,
-      rawHeaders: parsed.rawHeaders,
-      body: parsed.body,
-      ms: res.durationMs,
-      cmd: cmdDisplay,
-      error: err,
+      status: 0,
+      headers: {},
+      setCookies: [],
+      rawHeaders: '',
+      body: '',
+      ms: 0,
+      cmd: '',
+      error: 'No proxy available',
     };
   }
 }

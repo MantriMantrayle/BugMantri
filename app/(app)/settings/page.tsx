@@ -2,14 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Brain, CheckCircle2, XCircle, KeyRound, Terminal, Save, Loader2, PlugZap, Bot } from 'lucide-react';
+import {
+  Brain, CheckCircle2, XCircle, KeyRound, Terminal, Save, Loader2, PlugZap, Bot, Network, ShieldCheck,
+} from 'lucide-react';
 import { Notice } from '@/components/ui';
+import { PROVIDERS, findProviderByBaseUrl } from '@/lib/providers';
 
 interface SettingsShape {
   llm: { baseUrl: string; apiKey: string; model: string };
-  proxy: { mode: 'direct' | 'proxy'; url: string };
+  proxy: { mode: 'direct' | 'single' | 'rotate'; url: string; proxies: string[]; cooldownSec: number };
   userAgent: string;
   agent: { enabled: boolean; maxSteps: number };
+}
+
+interface ProxyTestRow {
+  proxy: string;
+  ok: boolean;
+  ip?: string;
+  ms: number;
+  error?: string;
 }
 
 export default function SettingsPage() {
@@ -20,6 +31,11 @@ export default function SettingsPage() {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [toast, setToast] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyResults, setProxyResults] = useState<ProxyTestRow[] | null>(null);
+  const [directIp, setDirectIp] = useState<{ ok: boolean; ip?: string; ms: number } | null>(null);
+  const [loadingFree, setLoadingFree] = useState(false);
+  const [proxyMsg, setProxyMsg] = useState('');
 
   useEffect(() => {
     fetch('/api/settings')
@@ -37,8 +53,8 @@ export default function SettingsPage() {
     setTimeout(() => setToast(''), 2500);
   };
 
-  const save = async () => {
-    if (!s) return;
+  const save = async (): Promise<boolean> => {
+    if (!s) return false;
     setSaving(true);
     try {
       const res = await fetch('/api/settings', {
@@ -48,9 +64,10 @@ export default function SettingsPage() {
       });
       if (res.ok) {
         flash('Settings saved');
-      } else {
-        flash('Could not save settings');
+        return true;
       }
+      flash('Could not save settings');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -72,9 +89,81 @@ export default function SettingsPage() {
     }
   };
 
-  const preset = (baseUrl: string, model: string) => {
+  const providerId = s ? findProviderByBaseUrl(s.llm.baseUrl)?.id || 'custom' : 'tokenrouter';
+  const provider = PROVIDERS.find((p) => p.id === providerId) || PROVIDERS[PROVIDERS.length - 1];
+
+  const applyProvider = (id: string) => {
     if (!s) return;
-    setS({ ...s, llm: { ...s.llm, baseUrl, model } });
+    const p = PROVIDERS.find((x) => x.id === id);
+    if (!p) return;
+    setS({
+      ...s,
+      llm: {
+        ...s.llm,
+        baseUrl: p.id === 'custom' ? s.llm.baseUrl : p.baseUrl,
+        model: p.defaultModel || s.llm.model,
+      },
+    });
+    setTestResult(null);
+  };
+
+  const testProxies = async (useDirect = false) => {
+    if (!s) return;
+    setProxyMsg('');
+    setProxyResults(null);
+    if (useDirect) {
+      setProxyTesting(true);
+      try {
+        const res = await fetch('/api/proxies/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+        const d = await res.json();
+        setDirectIp(d.direct || { ok: false, ms: 0 });
+      } finally {
+        setProxyTesting(false);
+      }
+      return;
+    }
+    const proxies = s.proxy.proxies.map((p) => p.trim()).filter(Boolean).slice(0, 12);
+    if (proxies.length === 0) {
+      setProxyMsg('Add proxy lines first (one per line), then press Test proxies.');
+      return;
+    }
+    setProxyTesting(true);
+    try {
+      const res = await fetch('/api/proxies/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proxies }) });
+      const d = await res.json();
+      setProxyResults(d.results || []);
+    } catch {
+      setProxyMsg('Proxy test failed.');
+    } finally {
+      setProxyTesting(false);
+    }
+  };
+
+  const loadFreeProxies = async () => {
+    if (!s) return;
+    setLoadingFree(true);
+    setProxyMsg('');
+    try {
+      const res = await fetch('/api/proxies/free');
+      const d = await res.json();
+      if (d.proxies?.length) {
+        const existing = new Set(s.proxy.proxies.map((p) => p.trim()).filter(Boolean));
+        const merged = [...existing, ...d.proxies.filter((p: string) => !existing.has(p))];
+        setS({ ...s, proxy: { ...s.proxy, mode: 'rotate', proxies: merged } });
+        setProxyMsg(`Added ${d.proxies.length} free proxies from ${d.source} (${d.total} in list). ${d.note || ''} Press “Test proxies” to keep the working ones.`);
+      } else {
+        setProxyMsg(d.note || 'No free proxies available right now.');
+      }
+    } catch {
+      setProxyMsg('Could not fetch the free proxy list.');
+    } finally {
+      setLoadingFree(false);
+    }
+  };
+
+  const setProxy = (patch: Partial<SettingsShape['proxy']>) => {
+    if (!s) return;
+    setS({ ...s, proxy: { ...s.proxy, ...patch } });
   };
 
   if (!s) {
@@ -96,7 +185,7 @@ export default function SettingsPage() {
       <div className="page-head">
         <div>
           <div className="page-title">Settings</div>
-          <div className="page-sub">LLM provider, egress proxy, user-agent and server toolchain.</div>
+          <div className="page-sub">Your account&apos;s LLM provider, IP rotation pool, agent, egress and server toolchain.</div>
         </div>
         <div className="page-actions">
           <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
@@ -105,74 +194,51 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="page-content" style={{ maxWidth: 900 }}>
+      <div className="page-content" style={{ maxWidth: 920 }}>
         <div className="card">
           <div className="card-head">
             <div className="row" style={{ gap: 8 }}>
               <Brain size={16} color="#c4b5fd" />
               <div>
-                <div className="card-title">AI model (OpenAI-compatible)</div>
+                <div className="card-title">AI provider &amp; API key (your own key)</div>
                 <div className="card-sub">
-                  Works with TokenRouter, OpenRouter, DeepSeek, Groq or local Ollama. Without a key, all deterministic checks still run.
+                  Every user brings their own LLM key. Pick a provider — all are OpenAI-compatible. Without a key, deterministic checks still run.
                 </div>
               </div>
             </div>
           </div>
           <div className="card-body col" style={{ gap: 12 }}>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => preset('https://api.tokenrouter.com/v1', 'deepseek/deepseek-v4.1-flash-1214-free')}
-              >
-                TokenRouter · DeepSeek (free)
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => preset('https://api.tokenrouter.com/v1', 'deepseek/deepseek-v4.1-flash-1214')}
-              >
-                TokenRouter · DeepSeek
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => preset('https://api.tokenrouter.com/v1', 'z-ai/glm-5.3-flash')}>
-                TokenRouter · GLM 5.3 Flash
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => preset('https://openrouter.ai/api/v1', 'deepseek/deepseek-chat')}>
-                OpenRouter · DeepSeek
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => preset('https://api.deepseek.com/v1', 'deepseek-chat')}>
-                DeepSeek official
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => preset('http://localhost:11434/v1', 'deepseek-r1:7b')}>
-                Ollama (local)
-              </button>
-              <span className="faint small">
-                TokenRouter base URL: <span className="mono">https://api.tokenrouter.com/v1</span> (model names as listed on tokenrouter.com/models, e.g.{' '}
-                <span className="mono">deepseek/deepseek-v4.1-flash-1214-free</span>). If the key is valid but not allowed to use that model, TokenRouter
-                answers <span className="mono">403 model_access_denied</span> — enable the model for the key in TokenRouter Console → API Keys, or pick
-                another model. Use “Test connection” to verify.
-              </span>
-            </div>
-
             <div className="form-grid">
               <div className="field">
-                <label className="label">Base URL</label>
-                <input
-                  className="input"
-                  placeholder="https://api.tokenrouter.com/v1"
-                  value={s.llm.baseUrl}
-                  onChange={(e) => setS({ ...s, llm: { ...s.llm, baseUrl: e.target.value } })}
-                />
+                <label className="label">Provider</label>
+                <select className="select" value={providerId} onChange={(e) => applyProvider(e.target.value)}>
+                  {PROVIDERS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                {provider.note && <span className="hint">{provider.note}</span>}
               </div>
               <div className="field">
                 <label className="label">Model</label>
                 <input
                   className="input"
-                  placeholder="deepseek/deepseek-v4.1-flash-1214-free"
+                  placeholder="model id from your provider (e.g. deepseek/deepseek-v4.1-flash-1214-free)"
                   value={s.llm.model}
                   onChange={(e) => setS({ ...s, llm: { ...s.llm, model: e.target.value } })}
                 />
               </div>
+            </div>
+            <div className="field">
+              <label className="label">Base URL</label>
+              <input
+                className="input"
+                placeholder="https://api.tokenrouter.com/v1"
+                value={s.llm.baseUrl}
+                onChange={(e) => setS({ ...s, llm: { ...s.llm, baseUrl: e.target.value } })}
+              />
+              <span className="hint">Any OpenAI-compatible endpoint works. The engine also falls back to /responses automatically.</span>
             </div>
             <div className="field">
               <label className="label">API key</label>
@@ -180,7 +246,7 @@ export default function SettingsPage() {
                 <input
                   className="input"
                   type={showKey ? 'text' : 'password'}
-                  placeholder="sk-…"
+                  placeholder={provider.keyHint}
                   value={s.llm.apiKey}
                   onChange={(e) => setS({ ...s, llm: { ...s.llm, apiKey: e.target.value } })}
                 />
@@ -188,9 +254,7 @@ export default function SettingsPage() {
                   {showKey ? 'Hide' : 'Show'}
                 </button>
               </div>
-              <span className="hint">
-                Stored server-side in the app data folder. A key saved here overrides the host's LLM_API_KEY / LLM_API_BASE env vars — so you can rotate keys without touching the server.
-              </span>
+              <span className="hint">Stored on the server for your account only — never shared with other users, never logged.</span>
             </div>
 
             <div className="row wrap" style={{ gap: 10 }}>
@@ -198,9 +262,9 @@ export default function SettingsPage() {
                 {testing ? <Loader2 size={13} className="spin" /> : <PlugZap size={13} />} Test connection
               </button>
               {testResult && (
-                <span className="row small" style={{ gap: 6, color: testResult.ok ? '#8fdd9f' : '#ff8c90' }}>
+                <span className="row small" style={{ gap: 6, color: testResult.ok ? '#8fdd9f' : '#ff8c90', alignItems: 'flex-start' }}>
                   {testResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                  {testResult.message}
+                  <span>{testResult.message}</span>
                 </span>
               )}
             </div>
@@ -252,40 +316,142 @@ export default function SettingsPage() {
         <div className="card">
           <div className="card-head">
             <div className="row" style={{ gap: 8 }}>
-              <KeyRound size={16} color="#ff8a3d" />
+              <Network size={16} color="#4c8dff" />
               <div>
-                <div className="card-title">Egress & requests</div>
-                <div className="card-sub">Where probes come from. Use an HTTP/SOCKS proxy to change the scan IP.</div>
+                <div className="card-title">IP rotation &amp; proxy pool (Cloudflare / WAF evasion)</div>
+                <div className="card-sub">
+                  Spread requests across different IPs. When an IP gets blocked (Cloudflare challenge, 403, 429, 503) BugMantri marks it as cooling down and instantly retries with another proxy from the pool.
+                </div>
               </div>
             </div>
           </div>
-          <div className="card-body">
+          <div className="card-body col" style={{ gap: 12 }}>
             <div className="form-grid">
               <div className="field">
-                <label className="label">Proxy mode</label>
-                <select
-                  className="select"
-                  value={s.proxy.mode}
-                  onChange={(e) => setS({ ...s, proxy: { ...s.proxy, mode: e.target.value as 'direct' | 'proxy' } })}
-                >
-                  <option value="direct">Direct (server IP)</option>
-                  <option value="proxy">Proxy</option>
+                <label className="label">Egress mode</label>
+                <select className="select" value={s.proxy.mode} onChange={(e) => setProxy({ mode: e.target.value as SettingsShape['proxy']['mode'] })}>
+                  <option value="direct">Direct — server IP only</option>
+                  <option value="single">Single proxy</option>
+                  <option value="rotate">Rotate through a proxy pool</option>
                 </select>
               </div>
+              <div className="field">
+                <label className="label">Blocked-IP cooldown (seconds)</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={10}
+                  max={3600}
+                  value={s.proxy.cooldownSec}
+                  onChange={(e) => setProxy({ cooldownSec: Number(e.target.value) || 120 })}
+                />
+                <span className="hint">How long a blocked IP is skipped before it is tried again.</span>
+              </div>
+            </div>
+
+            {s.proxy.mode === 'single' && (
               <div className="field">
                 <label className="label">Proxy URL</label>
                 <input
                   className="input"
-                  placeholder="http://user:pass@host:port · socks5://host:port"
+                  placeholder="http://user:pass@host:port or socks5://host:port"
                   value={s.proxy.url}
-                  onChange={(e) => setS({ ...s, proxy: { ...s.proxy, url: e.target.value } })}
+                  onChange={(e) => setProxy({ url: e.target.value })}
                 />
               </div>
-            </div>
-            <div className="field" style={{ marginTop: 12 }}>
+            )}
+
+            {s.proxy.mode === 'rotate' && (
+              <>
+                <div className="field">
+                  <label className="label">Proxy pool — one per line ({s.proxy.proxies.length} loaded)</label>
+                  <textarea
+                    className="textarea mono"
+                    style={{ minHeight: 150, fontSize: 12 }}
+                    placeholder={'http://user:pass@host:port\nsocks5://host:port\n# Tor example: socks5://127.0.0.1:9050'}
+                    value={s.proxy.proxies.join('\n')}
+                    onChange={(e) => setProxy({ proxies: e.target.value.split('\n') })}
+                  />
+                  <span className="hint">
+                    Supports http, https, socks4, socks5 (and socks5h). Lines starting with # are ignored. Each request picks the next healthy
+                    proxy in round-robin; blocked ones cool down and are skipped.
+                  </span>
+                </div>
+                <div className="row wrap" style={{ gap: 10 }}>
+                  <button type="button" className="btn" onClick={loadFreeProxies} disabled={loadingFree}>
+                    {loadingFree ? <Loader2 size={13} className="spin" /> : <ShieldCheck size={13} />} Load free proxy list
+                  </button>
+                  <button type="button" className="btn" onClick={() => testProxies(false)} disabled={proxyTesting}>
+                    {proxyTesting ? <Loader2 size={13} className="spin" /> : <PlugZap size={13} />} Test proxies
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => testProxies(true)} disabled={proxyTesting}>
+                    Check server IP
+                  </button>
+                </div>
+                {proxyMsg && <span className="small faint">{proxyMsg}</span>}
+                {directIp && (
+                  <span className="row small" style={{ gap: 6 }}>
+                    {directIp.ok ? <CheckCircle2 size={13} color="#46a758" /> : <XCircle size={13} color="#e5484d" />}
+                    Server direct IP: {directIp.ok ? directIp.ip : 'unknown'} ({directIp.ms}ms)
+                  </span>
+                )}
+                {proxyResults && (
+                  <div className="evidence-block">
+                    <div className="evidence-label" style={{ textTransform: 'none', letterSpacing: 0 }}>
+                      Proxy test results ({proxyResults.filter((r) => r.ok).length}/{proxyResults.length} working)
+                    </div>
+                    <div className="evidence-pre">
+                      {proxyResults
+                        .map((r) => `${r.ok ? '✔' : '✘'} ${r.proxy}${r.ok ? ` → IP ${r.ip} (${r.ms}ms)` : ` — ${r.error || 'failed'}`}`)
+                        .join('\n')}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {s.proxy.mode !== 'rotate' && (
+              <div className="row wrap" style={{ gap: 10 }}>
+                <button type="button" className="btn btn-sm" onClick={() => testProxies(true)} disabled={proxyTesting}>
+                  {proxyTesting ? <Loader2 size={12} className="spin" /> : null} Check server IP
+                </button>
+                {directIp && (
+                  <span className="row small" style={{ gap: 6 }}>
+                    {directIp.ok ? <CheckCircle2 size={13} color="#46a758" /> : <XCircle size={13} color="#e5484d" />}
+                    Server egress IP: {directIp.ok ? directIp.ip : 'unknown'} ({directIp.ms}ms)
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="field" style={{ marginTop: 4 }}>
               <label className="label">User-Agent</label>
               <input className="input" value={s.userAgent} onChange={(e) => setS({ ...s, userAgent: e.target.value })} />
             </div>
+            <Notice>
+              No proxy pool? You can paste free proxies from public lists (“Load free proxy list”), or point a line at Tor
+              (<span className="mono">socks5://127.0.0.1:9050</span>) — but note Tor exit nodes are often challenged by Cloudflare.
+              Every audit logs which proxy served each request and reports each block → switch event in the console.
+            </Notice>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <KeyRound size={16} color="#ff8a3d" />
+              <div>
+                <div className="card-title">Request identity</div>
+                <div className="card-sub">Default egress details used when an audit doesn&apos;t override them.</div>
+              </div>
+            </div>
+          </div>
+          <div className="card-body col" style={{ gap: 8 }}>
+            <span className="small muted">
+              Proxy mode: <strong>{s.proxy.mode === 'direct' ? 'Direct (server IP)' : s.proxy.mode === 'single' ? 'Single proxy' : `Rotation pool (${s.proxy.proxies.length} proxies)`}</strong>
+              {s.proxy.mode === 'single' && s.proxy.url ? ` — ${s.proxy.url}` : ''}
+            </span>
+            <span className="faint small">Per-audit proxy override is available in the New Audit wizard under “Engine options”.</span>
           </div>
         </div>
 
@@ -328,7 +494,8 @@ export default function SettingsPage() {
         </div>
 
         <div className="small faint">
-          Looking for usage logs? See <Link href="/inference" className="link">Inference</Link>.
+          Looking for usage logs? See <Link href="/inference" className="link">Inference</Link>. Want a quick reference of everything? See{' '}
+          <Link href="/arsenal" className="link">Arsenal &amp; Knowledge</Link>.
         </div>
       </div>
       {toast && <div className="toast">{toast}</div>}

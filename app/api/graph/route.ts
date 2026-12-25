@@ -3,6 +3,7 @@ import * as store from '@/lib/store';
 import { guard } from '@/lib/api';
 import { buildGraph } from '@/lib/engine/correlate';
 import type { Asset, Audit, Finding } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,7 @@ export async function GET(req: NextRequest) {
   const g = guard(req);
   if (g.response) return g.response;
   const auditId = req.nextUrl.searchParams.get('auditId');
-  const audits = await store.all<Audit>('audits');
+  const audits = (await store.all<Audit>('audits')).filter((a) => userOwns(g.user.id, a));
   const audit = auditId
     ? audits.find((a) => a.id === auditId)
     : [...audits].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];

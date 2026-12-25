@@ -15,6 +15,9 @@ import { runExploitAgent } from './agent';
 import { checkDuplicate } from './duplicate';
 import { llmConfigured, summarizeAuditAI, triageFindingAI } from '../llm';
 import { isHostInScope, parseScopeText } from '../scope';
+import { ProxyRotator } from './proxy';
+import { getWallet, saveWallet } from '../wallet';
+import { legacyOwnerId } from '../tenancy';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -160,15 +163,25 @@ export class Runner {
       log('phase', `Audit "${auditInput.name}" started — target ${auditInput.targetUrl}`);
       log('info', `In-scope: ${scope.inScope.join(', ')}${scope.outOfScope.length ? ` | Out-of-scope: ${scope.outOfScope.join(', ')}` : ''}`);
 
-      const settings = await getSettings();
-      const proxyUrl =
-        auditInput.options?.proxyUrl ||
-        (settings.proxy.mode === 'proxy' && settings.proxy.url ? settings.proxy.url : undefined);
-      if (proxyUrl) log('info', `Egress proxy: ${proxyUrl}`);
+      const settings = await getSettings(auditInput.userId);
+      const proxyCfg = settings.proxy || { mode: 'direct', url: '', proxies: [], cooldownSec: 120 };
+      let proxyUrl: string | undefined;
+      let rotator: ProxyRotator | undefined;
+      if (auditInput.options?.proxyUrl) {
+        proxyUrl = auditInput.options.proxyUrl;
+        log('info', `Egress proxy (audit override): ${proxyUrl}`);
+      } else if (proxyCfg.mode === 'rotate' && proxyCfg.proxies.length > 0) {
+        rotator = new ProxyRotator(proxyCfg.proxies, proxyCfg.cooldownSec, (type, msg) => log(type, msg));
+        log('info', `IP rotation enabled — ${rotator.size} proxies in the pool, cooldown ${proxyCfg.cooldownSec}s. Blocked IPs are skipped automatically.`);
+      } else if (proxyCfg.mode === 'single' && proxyCfg.url) {
+        proxyUrl = proxyCfg.url;
+        log('info', `Egress proxy: ${proxyUrl}`);
+      }
 
       const http = new HttpClient({
         log: (type, msg) => log(type, msg),
         proxyUrl,
+        rotator,
         userAgent: auditInput.options?.userAgent || settings.userAgent,
         signal: controller.signal,
         maxRequests: 320,
@@ -274,7 +287,7 @@ export class Runner {
       if (!aborted()) {
         const agentSettings = await getSettings();
         const agentCfg = agentSettings.agent || { enabled: true, maxSteps: 3 };
-        const agentModelReady = await llmConfigured();
+        const agentModelReady = await llmConfigured(auditInput.userId);
         if (agentModelReady && auditInput.options?.useAgent !== false && agentCfg.enabled) {
           const maxSteps = Math.max(
             1,
@@ -374,13 +387,14 @@ export class Runner {
         }
       }
 
-      // 6. Wallet (simulated credits)
+      // 6. Wallet (simulated credits, per user)
+      const walletOwner = auditInput.userId || legacyOwnerId() || 'default';
       const creditUsed = Number((http.requestCount * 0.002).toFixed(4));
       try {
-        const w = store.getSingleton<Wallet>('wallet', { balance: 25, currency: 'USD', topups: [], spent: 0 });
+        const w = await getWallet(walletOwner);
         w.balance = Math.max(0, Number((w.balance - creditUsed).toFixed(4)));
         w.spent = Number(((w.spent || 0) + creditUsed).toFixed(4));
-        await store.setSingleton('wallet', w);
+        await saveWallet(walletOwner, w);
       } catch {
         /* non-fatal */
       }
@@ -397,6 +411,7 @@ export class Runner {
         requestCount: http.requestCount,
         summary: summaryText,
       });
+      if (rotator) log('info', `Proxy rotation summary: ${rotator.summary()}`);
       log(
         finalStatus === 'completed' ? 'done' : 'info',
         finalStatus === 'completed'

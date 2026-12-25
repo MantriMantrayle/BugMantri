@@ -5,6 +5,7 @@ import { nowIso } from '@/lib/helpers';
 import { buildScope, defaultAuditOptions } from '@/lib/audits';
 import { getRunner } from '@/lib/engine/runner';
 import type { Audit, Schedule } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +15,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   const body = await readJson<{ action?: string; intervalMinutes?: number }>(req);
   const schedule = (await store.all<Schedule>('schedules')).find((s) => s.id === id);
-  if (!schedule) return Response.json({ error: 'Schedule not found' }, { status: 404 });
+  if (!schedule || !userOwns(g.user.id, schedule)) return Response.json({ error: 'Schedule not found' }, { status: 404 });
 
   if (body.action === 'toggle') {
     const enabled = !schedule.enabled;
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     const audit: Audit = {
       id: globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}`,
+      userId: schedule.userId || g.user.id,
       name: `${schedule.name} (manual run)`,
       targetUrl: schedule.targetUrl,
       scopeText: schedule.scopeText || '',

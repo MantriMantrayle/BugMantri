@@ -8,8 +8,8 @@ No terminal commands for you to paste: every probe is a real `curl` / `openssl` 
 
 - **Landing + product UI** (dark theme, dashboard, audits, findings, assets, console, inference, code reviews, schedules, continuous testing, attack graph, settings, wallet).
 - **Scope intake**: paste the program description; heuristics (+ optional AI) extract in-scope/out-of-scope hosts. The engine refuses to run if the target host is outside the in-scope list.
-- **14 scanning techniques, each its own module**:
-  `recon`, `headers`, `cookies`, `methods`, `cors`, `tls`, `exposures`, `xss`, `sqli`, `redirect`, `traversal`, `ssrf`, `csrf`, `nuclei` (optional binary).
+- **15 scanning techniques, each its own module**:
+  `recon`, `headers`, `cookies`, `methods`, `cors`, `tls`, `exposures`, `xss`, `sqli`, `redirect`, `traversal`, `ssrf`, `csrf`, `idor`, `nuclei` (optional binary).
 - **Autonomous exploitation agent**: after the modules finish, an LLM agent (any configured DeepSeek/OpenRouter model) retrieves matching knowledge from the knowledge base, plans steps, and executes its own sandboxed `curl` / `python3` / `openssl` / `dig` commands against the in-scope target, reading the output and reporting verified findings. Every command is logged in the audit console. Steps are configurable in Settings (default 3) and can be disabled per audit.
 - **Knowledge base**: curated playbooks (`knowledge/playbooks/`) plus 100 imported cybersecurity skills (`knowledge/skills/`) — web, API, recon, mobile (Android/iOS), source review, cloud/IoT/Web3, chaining, reporting — searchable from the **Arsenal & Knowledge** page and used by the agent.
 - **Correlation engine**: links findings across techniques into chain findings with raised severity (e.g. CORS + session → account data theft; XSS + non-HttpOnly cookie → session hijack; SQLi + login form → auth bypass).
@@ -20,6 +20,11 @@ No terminal commands for you to paste: every probe is a real `curl` / `openssl` 
 - **Attack Graph**: asset → technique → findings → chains, clickable.
 - **Scheduled audits & continuous testing**: in-process scheduler re-runs the pipeline on an interval.
 - **Code Reviews**: paste a public GitHub repo URL; the server downloads the archive, unpacks it and scans for hardcoded secrets and risky sinks (file + line).
+- **IDOR tester (two accounts + temp mail)**: creates two real accounts with temporary email inboxes (Guerrilla Mail / mail.tm), signs both in with separate cookie jars, learns account A's identifiers and checks whether account B can read A's objects — evidence includes the B-session request and the leaked A data.
+- **Terminal evidence images**: every audit and every finding can be exported as an SVG “terminal screenshot” rendered verbatim from the stored execution log (`/api/audits/[id]/evidence?findingId=…`) — real timestamps, commands and outputs, never hand-written.
+- **IP rotation / proxy pool**: Settings → IP rotation accepts a list of HTTP/SOCKS proxies (or loads a free proxy list). Requests round-robin across healthy IPs; Cloudflare challenges / 403 / 429 / 503 or proxy failures mark that IP as cooling down and the request is instantly retried with the next proxy.
+- **Program Monitor**: HuntDeck-style tracking of bug bounty / disclosure programs and target changes across platforms — HackerOne, Bugcrowd, Intigriti, YesWeHack, Federacy, Immunefi, HackenProof via bountyindex.in and bugbounty.fyi, VDPs via disclose.io, directory via bugbountydirectory.com, plus self-hosted `security.txt` watches. Detects added / removed / updated programs, syncs every 6h, and starts an audit from any changed target with one click.
+- **Multi-user**: every registered account gets its own dashboard, audits, findings, assets, schedules, wallet and settings — and connects its own LLM provider key. Provider presets: TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, Ollama, custom.
 - **Egress proxy** support (`http://` or `socks5://`) for changing the scan IP — configurable globally in Settings or per audit.
 - **Virtual wallet**: simulated credit ledger, no payment integration.
 - **Auth**: email+password accounts or one-click demo sign-in; sessions signed with HMAC.

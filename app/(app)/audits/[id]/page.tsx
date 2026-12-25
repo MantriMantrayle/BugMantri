@@ -17,6 +17,7 @@ import {
   Globe,
   ShieldAlert,
   Sparkles,
+  Camera,
 } from 'lucide-react';
 import type { Audit, Finding, LogEntry } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
@@ -362,9 +363,14 @@ export default function AuditDetailPage() {
               <div className="card-title">Live console</div>
               <div className="card-sub">Every curl / openssl / shell command executed by the engine against {audit.targetUrl}.</div>
             </div>
-            <span className="row small faint" style={{ gap: 6 }}>
-              <Globe size={12} /> {logs.filter((l) => l.type === 'cmd').length} commands
-            </span>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="row small faint" style={{ gap: 6 }}>
+                <Globe size={12} /> {logs.filter((l) => l.type === 'cmd').length} commands
+              </span>
+              <a className="btn btn-sm" href={`/api/audits/${audit.id}/evidence`} target="_blank" rel="noreferrer" title="Terminal evidence image rendered from the real execution log">
+                <Camera size={12} /> Evidence image
+              </a>
+            </div>
           </div>
           <div className="card-body">
             <LogView logs={logs} height={380} />

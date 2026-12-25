@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get('q') || '').trim();
   const tools = await toolReport(TOOLS);
   const knowledge = knowledgeStats();
-  const settings = await getSettings();
+  const settings = await getSettings(g.user.id);
   const hits = q ? searchKnowledge(q, 6) : [];
 
   return Response.json({

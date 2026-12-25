@@ -3,10 +3,15 @@ import type { Audit, Schedule } from './types';
 import { nowIso } from './helpers';
 import { getRunner } from './engine/runner';
 import { buildScope, defaultAuditOptions, normalizeTargetUrl } from './audits';
+import { syncAllPrograms } from './programs';
+
+const PROGRAM_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
 
 declare global {
   // eslint-disable-next-line no-var
   var __bmSchedulerTimer: ReturnType<typeof setInterval> | undefined;
+  // eslint-disable-next-line no-var
+  var __bmProgramSyncAt: number | undefined;
   // eslint-disable-next-line no-var
   var __bmSchedulerBusy: boolean | undefined;
 }
@@ -26,6 +31,12 @@ export async function tick(): Promise<void> {
   if (globalThis.__bmSchedulerBusy) return;
   globalThis.__bmSchedulerBusy = true;
   try {
+    // Background Program Monitor sync (every 6h) — keeps the target-change feed fresh
+    if (!globalThis.__bmProgramSyncAt || Date.now() - globalThis.__bmProgramSyncAt > PROGRAM_SYNC_EVERY_MS) {
+      globalThis.__bmProgramSyncAt = Date.now();
+      void syncAllPrograms().catch((err) => console.error('[scheduler] program sync failed', err));
+    }
+
     const schedules = await store.all<Schedule>('schedules');
     const now = Date.now();
     for (const s of schedules) {
@@ -49,6 +60,7 @@ export async function tick(): Promise<void> {
         });
         const audit: Audit = {
           id: globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}`,
+          userId: s.userId,
           name: `${s.name} (scheduled)`,
           targetUrl,
           scopeText: s.scopeText || '',

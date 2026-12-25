@@ -3,10 +3,43 @@
 // It contains intentional bugs — never expose it to the public internet.
 import http from 'node:http';
 import { URL } from 'node:url';
+import crypto from 'node:crypto';
 
 const PORT = Number(process.argv[2] || 4519);
 
-const server = http.createServer((req, res) => {
+// --- tiny in-memory account store (for the IDOR two-account flow) ---
+const users = new Map(); // id -> { id, email, username, password }
+const sessions = new Map(); // sid -> userId
+let nextUserId = 1;
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => resolve(body));
+  });
+}
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function currentUser(req) {
+  const sid = parseCookies(req).sid;
+  if (sid && sessions.has(sid)) return users.get(sessions.get(sid)) || null;
+  return null;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`);
   const path = u.pathname;
   const q = u.searchParams;
@@ -36,9 +69,79 @@ const server = http.createServer((req, res) => {
     return res.end(`<!doctype html><html><head><title>VulnLab Store</title></head><body>
       <h1>VulnLab Store</h1>
       <form method="GET" action="/search"><input name="q" placeholder="search"><button>Go</button></form>
-      <form method="POST" action="/login"><input name="username" type="text"><input name="password" type="password"><button>Sign in</button></form>
+      <form method="POST" action="/login"><input name="email" type="email"><input name="password" type="password"><button>Sign in</button></form>
+      <form method="POST" action="/signup"><input name="email" type="email"><input name="username" type="text"><input name="password" type="password"><button>Sign up</button></form>
       <a href="/product?id=1">Product 1</a> <a href="/go?next=/home">Continue</a> <a href="/download?file=readme.txt">Docs</a>
-      <a href="/fetch?url=http://example.com">Fetch URL</a>
+      <a href="/fetch?url=http://example.com">Fetch URL</a> <a href="/profile?id=1">My profile</a>
+    </body></html>`);
+  }
+
+  // ---- accounts (intentionally vulnerable to IDOR on /profile) ----
+  if (path === '/signup' && req.method === 'POST') {
+    const body = await readBody(req);
+    const params = new URLSearchParams(body);
+    const email = String(params.get('email') || '').trim().toLowerCase();
+    const username = String(params.get('username') || 'user').trim();
+    const password = String(params.get('password') || '');
+    if (!email || !password) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<html><body><p>Error: email and password are required.</p></body></html>');
+    }
+    if ([...users.values()].some((x) => x.email === email)) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<html><body><p>Error: this email is already registered.</p></body></html>');
+    }
+    const user = { id: nextUserId++, email, username: username || `user${nextUserId}`, password };
+    users.set(user.id, user);
+    const sid = crypto.randomBytes(16).toString('hex');
+    sessions.set(sid, user.id);
+    res.writeHead(302, {
+      'Content-Type': 'text/html',
+      'Set-Cookie': `sid=${sid}; Path=/; HttpOnly`,
+      Location: `/profile?id=${user.id}`,
+    });
+    return res.end(`Account created — <a href="/profile?id=${user.id}">your profile</a>`);
+  }
+
+  if (path === '/login' && req.method === 'POST') {
+    const body = await readBody(req);
+    const params = new URLSearchParams(body);
+    const ident = String(params.get('email') || params.get('username') || '').trim().toLowerCase();
+    const password = String(params.get('password') || '');
+    const user = [...users.values()].find((x) => (x.email === ident || x.username.toLowerCase() === ident) && x.password === password);
+    if (!user) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<html><body><p>Invalid credentials</p></body></html>');
+    }
+    const sid = crypto.randomBytes(16).toString('hex');
+    sessions.set(sid, user.id);
+    res.writeHead(302, {
+      'Content-Type': 'text/html',
+      'Set-Cookie': `sid=${sid}; Path=/; HttpOnly`,
+      Location: `/profile?id=${user.id}`,
+    });
+    return res.end('Welcome back');
+  }
+
+  if (path === '/profile') {
+    const me = currentUser(req);
+    if (!me) {
+      res.writeHead(302, { Location: '/login' });
+      return res.end();
+    }
+    const id = Number(q.get('id') || me.id);
+    const target = users.get(id);
+    if (!target) {
+      res.writeHead(404, { 'Content-Type': 'text/html' });
+      return res.end('<html><body><h1>Profile not found</h1></body></html>');
+    }
+    // INTENTIONAL IDOR: no check that the logged-in user owns this profile
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><html><head><title>Profile — ${escapeHtml(target.username)}</title></head><body>
+      <h1>Profile</h1>
+      <p>Username: ${escapeHtml(target.username)}</p>
+      <p>Email: ${escapeHtml(target.email)}</p>
+      <p><a href="/profile?id=${target.id}">Permanent link</a></p>
     </body></html>`);
   }
 
@@ -102,13 +205,9 @@ const server = http.createServer((req, res) => {
     return res.end('<html><head><title>Index of /uploads</title></head><body><h1>Index of /uploads</h1><a href="a.txt">a.txt</a></body></html>');
   }
   if (path === '/graphql' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: { __schema: { queryType: { name: 'Query' }, mutationType: { name: 'Mutation' }, types: [{ name: 'Query' }, { name: 'User' }] } } }));
-    });
-    return;
+    await readBody(req);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ data: { __schema: { queryType: { name: 'Query' }, mutationType: { name: 'Mutation' }, types: [{ name: 'Query' }, { name: 'User' }] } } }));
   }
   if (path === '/api/swagger.json') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -117,10 +216,6 @@ const server = http.createServer((req, res) => {
   if (path === '/robots.txt') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     return res.end('User-agent: *\nDisallow: /admin\nDisallow: /uploads/\n');
-  }
-  if (path === '/login' && req.method === 'POST') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    return res.end('<html><body>Welcome back</body></html>');
   }
 
   res.writeHead(404, { 'Content-Type': 'text/html' });

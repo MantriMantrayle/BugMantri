@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
   let scope = heuristic;
   let aiUsed = false;
 
-  if (body.useAi && text.trim() && (await llmConfigured())) {
-    const ai = await analyzeScopeAI(text, body.targetUrl || '');
+  if (body.useAi && text.trim() && (await llmConfigured(g.user.id))) {
+    const ai = await analyzeScopeAI(text, body.targetUrl || '', g.user.id);
     if (ai && (ai.inScope.length > 0 || ai.outOfScope.length > 0)) {
       const merged = {
         inScope: [...new Set([...heuristic.inScope, ...ai.inScope])],

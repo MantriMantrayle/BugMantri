@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2 } from 'lucide-react';
+import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera } from 'lucide-react';
 import type { Finding } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
 import { CopyButton, Notice, SevBadge } from './ui';
@@ -80,6 +80,15 @@ export default function FindingPanel({
             {busy === 'ai' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
             {finding.ai ? 'Re-verify with AI' : 'Verify with AI'}
           </button>
+          <a
+            className="btn btn-sm"
+            href={`/api/audits/${finding.auditId}/evidence?findingId=${finding.id}`}
+            target="_blank"
+            rel="noreferrer"
+            title="Terminal evidence image — rendered from the real execution log, not hand-written"
+          >
+            <Camera size={13} /> Terminal evidence (image)
+          </a>
           <select
             className="select"
             style={{ width: 160, padding: '5px 8px', fontSize: 12 }}

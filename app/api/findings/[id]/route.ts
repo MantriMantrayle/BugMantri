@@ -6,6 +6,7 @@ import { triageFindingAI, llmConfigured } from '@/lib/llm';
 import { getSettings } from '@/lib/settings';
 import { nowIso } from '@/lib/helpers';
 import type { Audit, Finding } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +15,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (g.response) return g.response;
   const { id } = await params;
   const finding = (await store.all<Finding>('findings')).find((f) => f.id === id);
-  if (!finding) return Response.json({ error: 'Finding not found' }, { status: 404 });
+  const audit = finding ? (await store.all<Audit>('audits')).find((a) => a.id === finding.auditId) : undefined;
+  if (!finding || !audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Finding not found' }, { status: 404 });
   return Response.json({ finding });
 }
 
@@ -26,7 +28,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const finding = (await store.all<Finding>('findings')).find((f) => f.id === id);
   if (!finding) return Response.json({ error: 'Finding not found' }, { status: 404 });
   const audit = (await store.all<Audit>('audits')).find((a) => a.id === finding.auditId);
-  if (!audit) return Response.json({ error: 'Parent audit not found' }, { status: 404 });
+  if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Parent audit not found' }, { status: 404 });
 
   if (body.action === 'duplicate-check') {
     const dup = await checkDuplicate(finding, audit);
@@ -35,7 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   if (body.action === 'triage') {
-    if (!(await llmConfigured())) {
+    if (!(await llmConfigured(g.user.id))) {
       return Response.json(
         { error: 'No LLM key configured. Add your DeepSeek/TokenRouter/OpenRouter key in Settings first.' },
         { status: 400 }
@@ -43,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const r = await triageFindingAI(finding, audit);
     if (!r) return Response.json({ error: 'The model did not return a usable response. Check the key/model in Settings.' }, { status: 502 });
-    const settings = await getSettings();
+    const settings = await getSettings(g.user.id);
     const ai = { ...r, triagedAt: nowIso(), model: settings.llm.model };
     const updated = await store.update<Finding>('findings', id, { ai, status: finding.status === 'open' ? 'triaged' : finding.status });
     return Response.json({ finding: updated });

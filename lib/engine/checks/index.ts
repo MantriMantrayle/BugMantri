@@ -5,6 +5,7 @@ import { xssModule, sqliModule, redirectModule, traversalModule } from './inject
 import { exposuresModule } from './exposures';
 import { ssrfModule } from './ssrf';
 import { csrfModule } from './csrf';
+import { idorModule } from './idor';
 import { tlsModule } from './tls';
 import { nucleiModule } from './nuclei';
 
@@ -23,6 +24,7 @@ export const MODULES: CheckModule[] = [
   traversalModule,
   ssrfModule,
   csrfModule,
+  idorModule,
   nucleiModule,
 ];
 

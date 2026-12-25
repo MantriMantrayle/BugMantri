@@ -1,5 +1,6 @@
-import type { Settings } from './types';
+import type { ProxyConfig, Settings } from './types';
 import * as store from './store';
+import { legacyOwnerId } from './tenancy';
 
 // TokenRouter (tokenrouter.com) is OpenAI-compatible: https://api.tokenrouter.com/v1
 // The free DeepSeek model listed on tokenrouter.com/models is used as the default.
@@ -16,77 +17,110 @@ function envModel(): string {
   return process.env.LLM_MODEL || process.env.LLM_MODEL_NAME || '';
 }
 
-export const DEFAULT_SETTINGS: Settings = {
-  llm: {
-    baseUrl: envBaseUrl() || TOKENROUTER_BASE_URL,
-    apiKey: envApiKey(),
-    model: envModel() || TOKENROUTER_FREE_MODEL,
-  },
-  proxy: { mode: 'direct', url: '' },
-  userAgent: 'Mozilla/5.0 (compatible; BugMantri/1.0; +https://bugmantri.app)',
-  agent: { enabled: true, maxSteps: 3 },
-};
+const DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; BugMantri/1.0; +https://bugmantri.app)';
 
-export async function getSettings(): Promise<Settings> {
-  const stored = store.getSingleton<Settings>('settings', DEFAULT_SETTINGS);
-  // Values saved in the Settings UI take precedence; env vars seed the defaults.
+function defaultsFor(isOwner: boolean): Settings {
   return {
-    ...DEFAULT_SETTINGS,
-    ...stored,
     llm: {
-      baseUrl: stored?.llm?.baseUrl || envBaseUrl() || DEFAULT_SETTINGS.llm.baseUrl,
-      apiKey: stored?.llm?.apiKey || envApiKey() || '',
-      model: stored?.llm?.model || envModel() || DEFAULT_SETTINGS.llm.model,
+      baseUrl: envBaseUrl() || TOKENROUTER_BASE_URL,
+      apiKey: isOwner ? envApiKey() : '',
+      model: envModel() || TOKENROUTER_FREE_MODEL,
     },
-    proxy: {
-      mode: stored?.proxy?.mode || 'direct',
-      url: stored?.proxy?.url || process.env.PROXY_URL || '',
+    proxy: { mode: 'direct', url: '', proxies: [], cooldownSec: 120 },
+    userAgent: DEFAULT_USER_AGENT,
+    agent: { enabled: true, maxSteps: 3 },
+  };
+}
+
+export const DEFAULT_SETTINGS: Settings = defaultsFor(true);
+
+export function normalizeProxyConfig(p: unknown): ProxyConfig {
+  const raw = (p && typeof p === 'object' ? p : {}) as { mode?: unknown; url?: unknown; proxies?: unknown; cooldownSec?: unknown };
+  const rawMode = typeof raw.mode === 'string' ? raw.mode : '';
+  const mode: ProxyConfig['mode'] = rawMode === 'rotate' ? 'rotate' : rawMode === 'proxy' || rawMode === 'single' ? 'single' : 'direct';
+  const proxies = Array.isArray(raw.proxies)
+    ? raw.proxies.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+    : [];
+  return {
+    mode,
+    url: typeof raw.url === 'string' ? raw.url : '',
+    proxies,
+    cooldownSec: Math.max(10, Math.min(3600, Number(raw.cooldownSec) || 120)),
+  };
+}
+
+interface StoredSettings extends Settings {
+  id: string;
+}
+
+function merge(stored: Partial<Settings> | undefined, isOwner: boolean): Settings {
+  const base = defaultsFor(isOwner);
+  if (!stored) return base;
+  return {
+    llm: {
+      baseUrl: stored.llm?.baseUrl || base.llm.baseUrl,
+      apiKey: isOwner
+        ? stored.llm?.apiKey || envApiKey() || ''
+        : stored.llm?.apiKey || '',
+      model: stored.llm?.model || base.llm.model,
     },
+    proxy: normalizeProxyConfig(stored.proxy as Partial<ProxyConfig>),
+    userAgent: stored.userAgent || DEFAULT_USER_AGENT,
     agent: {
-      enabled: stored?.agent?.enabled !== false,
-      maxSteps: Math.max(1, Math.min(8, Number(stored?.agent?.maxSteps) || DEFAULT_SETTINGS.agent.maxSteps)),
+      enabled: stored.agent?.enabled !== false,
+      maxSteps: Math.max(1, Math.min(8, Number(stored.agent?.maxSteps) || 3)),
     },
   };
 }
 
-export async function saveSettings(next: Settings): Promise<Settings> {
-  await store.setSingleton('settings', next);
-  return next;
+async function upsertSettings(userId: string, s: Settings): Promise<void> {
+  const all = await store.all<StoredSettings>('settings');
+  if (all.some((x) => x.id === userId)) {
+    await store.update<StoredSettings>('settings', userId, { ...s });
+  } else {
+    await store.insert('settings', { id: userId, ...s });
+  }
+}
+
+export async function getSettings(userId?: string): Promise<Settings> {
+  const owner = legacyOwnerId();
+  const uid = userId || owner || 'default';
+  const isOwner = uid === owner;
+  const all = await store.all<StoredSettings>('settings');
+  const own = all.find((x) => x.id === uid);
+  if (own) return merge(own, isOwner);
+
+  // Legacy single-workspace settings lived under id "singleton" → migrate to the workspace owner once.
+  if (isOwner) {
+    const legacy = all.find((x) => x.id === 'singleton');
+    if (legacy) {
+      const merged = merge(legacy, true);
+      await upsertSettings(uid, merged);
+      return merged;
+    }
+  }
+  return defaultsFor(isOwner);
+}
+
+export async function saveSettings(userId: string, next: Settings): Promise<Settings> {
+  const owner = legacyOwnerId();
+  const normalized: Settings = {
+    llm: {
+      baseUrl: (next.llm?.baseUrl || '').trim() || TOKENROUTER_BASE_URL,
+      apiKey: (next.llm?.apiKey || '').trim(),
+      model: (next.llm?.model || '').trim() || TOKENROUTER_FREE_MODEL,
+    },
+    proxy: normalizeProxyConfig(next.proxy),
+    userAgent: (next.userAgent || '').trim() || DEFAULT_USER_AGENT,
+    agent: {
+      enabled: next.agent?.enabled !== false,
+      maxSteps: Math.max(1, Math.min(8, Number(next.agent?.maxSteps) || 3)),
+    },
+  };
+  await upsertSettings(userId || owner || 'default', normalized);
+  return normalized;
 }
 
 export function shq(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
-
-export function nowIso(): string {
-  return new Date().toISOString();
-}
-
-export function uid(): string {
-  return globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-export function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url.replace(/^https?:\/\//, '').split('/')[0];
-  }
-}
-
-export function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-export function truncate(s: string, max = 4000): string {
-  if (!s) return '';
-  return s.length > max ? s.slice(0, max) + `\n… (${s.length - max} more chars)` : s;
-}
-
-export function safeJson<T>(text: string, fallback: T): T {
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return fallback;
-  }
 }

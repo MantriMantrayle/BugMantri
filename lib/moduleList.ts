@@ -19,6 +19,7 @@ export const MODULE_LIST: ModuleInfo[] = [
   { id: 'traversal', name: 'Path Traversal / File Read', description: 'File-like parameters probed for /etc/passwd disclosure.' },
   { id: 'ssrf', name: 'Server-Side Request Forgery (SSRF)', description: 'URL-like parameters pointed at cloud metadata to see if the server fetches them.' },
   { id: 'csrf', name: 'CSRF (anti-CSRF token & SameSite)', description: 'POST forms without anti-CSRF tokens combined with cookies lacking SameSite.' },
+  { id: 'idor', name: 'IDOR (two accounts + temp mail)', description: 'Creates two accounts with temporary email inboxes, logs both in and checks whether account B can read account A\'s objects.' },
   { id: 'nuclei', name: 'Nuclei Template Scan', description: 'Community CVE/misconfig templates when the nuclei binary is installed.' },
 ];
 

@@ -6,6 +6,7 @@ import * as store from '@/lib/store';
 import { guard, readJson } from '@/lib/api';
 import { execCmd } from '@/lib/engine/exec';
 import { nowIso, uid } from '@/lib/helpers';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -148,7 +149,7 @@ function walk(dir: string, base: string, out: string[]) {
 export async function GET(req: NextRequest) {
   const g = guard(req);
   if (g.response) return g.response;
-  const reviews = await store.all<{ id: string; createdAt: string }>('codereviews');
+  const reviews = (await store.all<{ id: string; createdAt: string; userId?: string }>('codereviews')).filter((r) => userOwns(g.user.id, r));
   reviews.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return Response.json({ reviews: reviews.slice(0, 30) });
 }

@@ -309,6 +309,22 @@ export default function LandingPage() {
               q: 'Can it scan continuously?',
               a: 'Yes — create a schedule from the Continuous testing page. Every interval it creates a new audit and runs the full pipeline.',
             },
+            {
+              q: 'Can I test IDOR and get real proof?',
+              a: 'Yes. The IDOR module creates two real accounts with temporary email inboxes (Guerrilla Mail / mail.tm), signs both in with separate sessions and checks whether account B can read account A\'s objects. Every finding can be exported as a terminal evidence image rendered verbatim from the stored execution log — real commands, real output.',
+            },
+            {
+              q: 'What about Cloudflare blocking my IP?',
+              a: 'Settings → IP rotation keeps a proxy pool (HTTP/SOCKS, Tor, or a loaded free list). When an IP gets challenged or rate-limited (Cloudflare 403/429/503), BugMantri marks it as cooling down and instantly retries with another proxy — each block/switch is logged in the console.',
+            },
+            {
+              q: 'Does it track which bug bounty programs changed?',
+              a: 'Yes — the Program Monitor aggregates programs and scope changes across HackerOne, Bugcrowd, Intigriti, YesWeHack, Federacy, Immunefi, HackenProof and more (bountyindex.in, bugbounty.fyi, disclose.io, bugbountydirectory.com) plus self-hosted security.txt watches, and lets you start an audit straight from a changed target.',
+            },
+            {
+              q: 'Can other people use my instance with their own API keys?',
+              a: 'Yes. Every user signs up, gets their own dashboard, audits, findings, wallet and settings, and connects their own LLM provider key — TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, or local Ollama.',
+            },
           ].map((f) => (
             <div className="faq-item" key={f.q}>
               <div className="faq-q">{f.q}</div>

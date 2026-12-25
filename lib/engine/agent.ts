@@ -137,6 +137,7 @@ After each command you will receive its output as the next message. When finishe
     if (opts.signal.aborted) break;
     const r = await llmChat('agent-step', messages, {
       auditId: ctx.audit.id,
+      userId: ctx.audit.userId,
       maxTokens: 1600,
       timeoutMs: 75_000,
     });

@@ -46,6 +46,7 @@ export function defaultAuditOptions(partial?: Partial<AuditOptions>): AuditOptio
     maxCrawlUrls: clampInt(partial?.maxCrawlUrls, 0, 10, 10),
     useAgent: partial?.useAgent !== false,
     agentSteps: partial?.agentSteps ? clampInt(partial.agentSteps, 1, 8, 3) : undefined,
+    useIdor: partial?.useIdor !== false,
   };
 }
 

@@ -3,6 +3,7 @@ import * as store from '@/lib/store';
 import { guard, readJson } from '@/lib/api';
 import { getRunner } from '@/lib/engine/runner';
 import type { Audit, Asset, Finding } from '@/lib/types';
+import { userOwns } from '@/lib/tenancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +12,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (g.response) return g.response;
   const { id } = await params;
   const audit = (await store.all<Audit>('audits')).find((a) => a.id === id);
-  if (!audit) return Response.json({ error: 'Audit not found' }, { status: 404 });
+  if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Audit not found' }, { status: 404 });
 
   // Reconcile audits that were running when the server restarted
   const runner = getRunner();
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const body = await readJson<{ action?: string }>(req);
   const audits = await store.all<Audit>('audits');
   const audit = audits.find((a) => a.id === id);
-  if (!audit) return Response.json({ error: 'Audit not found' }, { status: 404 });
+  if (!audit || !userOwns(g.user.id, audit)) return Response.json({ error: 'Audit not found' }, { status: 404 });
   const runner = getRunner();
 
   switch (body.action) {
