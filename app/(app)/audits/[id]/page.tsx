@@ -264,12 +264,19 @@ export default function AuditDetailPage() {
     if (audit.durationMs) L.push(`Duration: ${formatDuration(audit.durationMs)}`);
     if (audit.requestCount !== undefined) L.push(`HTTP requests: ${audit.requestCount}`);
     if (audit.description) L.push('', '## Description', audit.description);
+    if (audit.plan) {
+      if (audit.plan.targets?.length) L.push('', '## Targets', audit.plan.targets.join(', '));
+      if (audit.plan.focus?.length) L.push('', '## Priority focus areas', audit.plan.focus.map((x) => `- ${x}`).join('\n'));
+      if (audit.plan.rules?.length) L.push('', '## What to perform (program rules)', audit.plan.rules.map((x) => `- ${x}`).join('\n'));
+      if (audit.plan.avoid?.length) L.push('', '## What not to do (restrictions)', audit.plan.avoid.map((x) => `- ${x}`).join('\n'));
+    }
     if (audit.scope?.notes) L.push('', '## Scope notes', audit.scope.notes);
     L.push('', '## Scope');
     L.push(`In scope: ${audit.scope?.inScope?.join(', ') || 'n/a'}`);
     L.push(`Out of scope: ${audit.scope?.outOfScope?.length ? audit.scope.outOfScope.join(', ') : 'none'}`);
     if (audit.scope?.source) L.push(`Scope source: ${audit.scope.source}`);
     if (audit.summary) L.push('', '## AI description & executive summary', audit.summary);
+    if (audit.smartIntel?.length) L.push('', '## Smart intelligence — next exploitation steps', audit.smartIntel.map((x, i) => `${i + 1}. ${x}`).join('\n'));
     if (audit.error) L.push('', '## Error', audit.error);
     const techs = audit.techniques || [];
     if (techs.length) {
@@ -492,6 +499,63 @@ export default function AuditDetailPage() {
             </div>
           </div>
         </div>
+
+        {audit.plan && (audit.plan.rules?.length || audit.plan.avoid?.length || audit.plan.focus?.length || audit.plan.targets?.length) && (
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">Intake plan — what to perform &amp; what not to do</div>
+                <div className="card-sub">Extracted from the pasted program brief; the scanner and AI agents follow these focus areas and restrictions.</div>
+              </div>
+            </div>
+            <div className="card-body col" style={{ gap: 10 }}>
+              {audit.plan.targets && audit.plan.targets.length > 0 && (
+                <div>
+                  <div className="label" style={{ marginBottom: 4 }}>Targets ({audit.plan.targets.length})</div>
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    {audit.plan.targets.slice(0, 16).map((t) => (
+                      <span key={t} className="chip mono" style={{ fontSize: 11 }}>
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {audit.plan.focus && audit.plan.focus.length > 0 && (
+                <div>
+                  <div className="label" style={{ marginBottom: 4 }}>Priority focus areas</div>
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    {audit.plan.focus.map((t) => (
+                      <span key={t} className="badge badge-purple">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {audit.plan.rules && audit.plan.rules.length > 0 && (
+                <div>
+                  <div className="label" style={{ marginBottom: 4, color: '#8fdd9f' }}>What to perform (program rules)</div>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.6 }}>
+                    {audit.plan.rules.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {audit.plan.avoid && audit.plan.avoid.length > 0 && (
+                <div>
+                  <div className="label" style={{ marginBottom: 4, color: '#ff9a9d' }}>What not to do (restrictions)</div>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.6 }}>
+                    {audit.plan.avoid.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {audit.summary && (
           <div className="card" style={{ borderColor: 'rgba(167,139,250,0.28)', background: 'rgba(167,139,250,0.04)' }}>
@@ -745,6 +809,28 @@ export default function AuditDetailPage() {
             )}
           </div>
         </div>
+
+        {audit.smartIntel && audit.smartIntel.length > 0 && (
+          <div className="card" style={{ borderColor: 'rgba(226,181,62,0.28)', background: 'rgba(226,181,62,0.035)' }}>
+            <div className="card-head">
+              <div className="row" style={{ gap: 8 }}>
+                <Sparkles size={15} color="#ecc35a" />
+                <div>
+                  <div className="card-title">Smart intelligence — what else to exploit</div>
+                  <div className="card-sub">AI chain &amp; escalation analyst ideas based on this audit&apos;s findings: deeper chains, rare bug classes and next tests to raise severity.</div>
+                </div>
+              </div>
+            </div>
+            <div className="card-body col" style={{ gap: 8 }}>
+              {audit.smartIntel.map((idea, i) => (
+                <div key={i} className="small" style={{ lineHeight: 1.6 }}>
+                  <strong style={{ color: '#ecc35a' }}>{i + 1}. </strong>
+                  {idea}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="card" id="submit">
           <div className="card-head">

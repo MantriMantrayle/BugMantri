@@ -15,6 +15,15 @@ const PORT = Number(process.argv[2] || 4519);
 const users = new Map(); // id -> { id, email, username, password }
 const sessions = new Map(); // sid -> userId
 let nextUserId = 1;
+// Seed a few users so unauthenticated object endpoints and IDOR checks have data to enumerate.
+for (const [email, username] of [
+  ['alice@vulnlab.test', 'alice'],
+  ['bob@vulnlab.test', 'bob'],
+  ['carol@vulnlab.test', 'carol'],
+]) {
+  const id = nextUserId++;
+  users.set(id, { id, email, username, password: 'password123' });
+}
 
 function readBody(req) {
   return new Promise((resolve) => {
@@ -80,6 +89,7 @@ const server = http.createServer(async (req, res) => {
       <a href="/product?id=1">Product 1</a> <a href="/go?next=/home">Continue</a> <a href="/download?file=readme.txt">Docs</a>
       <a href="/fetch?url=http://example.com">Fetch URL</a> <a href="/profile?id=1">My profile</a>
       <a href="/contact">Contact us</a>
+      <a href="/greet?name=world">Greet</a> <a href="/dom">DOM lab</a> <a href="/api/users?id=1">User API</a>
     </body></html>`);
   }
 
@@ -150,6 +160,35 @@ const server = http.createServer(async (req, res) => {
       <p>Email: ${escapeHtml(target.email)}</p>
       <p><a href="/profile?id=${target.id}">Permanent link</a></p>
     </body></html>`);
+  }
+
+  // INTENTIONAL SSTI ({{a*b}} evaluated server-side) + helpful for testing the SSTI module
+  if (path === '/greet') {
+    const name = String(q.get('name') || 'friend');
+    const rendered = name.replace(/\{\{\s*(\d+)\s*\*\s*(\d+)\s*\}\}/g, (_m, a, b) => String(Number(a) * Number(b)));
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><html><head><title>Greeting</title></head><body><h1>Greetings, ${escapeHtml(rendered)}</h1></body></html>`);
+  }
+
+  // INTENTIONAL DOM XSS: location.hash flows into innerHTML without sanitisation
+  if (path === '/dom') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><html><head><title>DOM Playground</title></head><body>
+      <h1>DOM Playground</h1><div id="out"></div>
+      <script>document.getElementById('out').innerHTML = decodeURIComponent(location.hash.slice(1));</script>
+    </body></html>`);
+  }
+
+  // INTENTIONAL unauthenticated IDOR: sequential user IDs expose records without a session
+  if (path === '/api/users') {
+    const id = Number(q.get('id') || '1');
+    const target = users.get(id);
+    if (!target) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'not found' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ id: target.id, username: target.username, email: target.email, role: 'user', api_token: 'demo-token-' + target.id }));
   }
 
   if (path === '/contact' && req.method === 'GET') {

@@ -401,6 +401,23 @@ const RULES: Record<string, RuleResult> = {
     vector: 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N',
     vulnPart: 'TLS configuration',
   },
+  ssti: {
+    cwe: 'CWE-1336',
+    vulnType: 'Server-Side Template Injection (SSTI)',
+    h1Cwe: 'CWE-94',
+    vrt: ['Server-Side Injection > Server-Side Template Injection (SSTI)', 'Server-Side Injection > Server-Side Template Injection (SSTI) > Custom', 'Server-Side Injection > Server-Side Template Injection (SSTI) > Basic'],
+    vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H',
+    vulnPart: 'URL parameter',
+  },
+  domxss: {
+    cwe: 'CWE-79',
+    vulnType: 'DOM-based Cross-Site Scripting (XSS)',
+    h1Cwe: 'CWE-79',
+    h1Name: 'DOM',
+    vrt: ['Cross-Site Scripting (XSS) > Reflected', 'Cross-Site Scripting (XSS) > Reflected > Non-Self'],
+    vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N',
+    vulnPart: 'DOM sink (client-side)',
+  },
   exposures: {
     cwe: 'CWE-538',
     vulnType: 'Sensitive file / information exposure',
@@ -448,6 +465,8 @@ interface KeywordRule extends RuleResult {
 }
 
 const KEYWORD_RULES: KeywordRule[] = [
+  { test: /\bssti\b|template injection|template expression/i, ...RULES.ssti },
+  { test: /dom[- ]based xss|dom xss|innerhtml|document\.write/i, ...RULES.domxss },
   { test: /\b(xss|cross[- ]site scripting|script injection|reflected script)\b/i, ...RULES.xss },
   { test: /\bsql\s*injection|\bsqli\b/i, ...RULES.sqli },
   { test: /\bssrf\b|server[- ]side request forgery/i, ...RULES.ssrf },

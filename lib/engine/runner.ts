@@ -13,7 +13,7 @@ import { MODULES } from './checks';
 import { correlateFindings } from './correlate';
 import { runExploitAgent } from './agent';
 import { checkDuplicate } from './duplicate';
-import { llmConfigured, poolSize, summarizeAuditAI, triageFindingAI } from '../llm';
+import { chainAnalysisAI, llmConfigured, poolSize, summarizeAuditAI, triageFindingAI } from '../llm';
 import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
 import { buildTemplateReport } from './report';
@@ -95,6 +95,7 @@ export class Runner {
     };
 
     let summaryText: string | undefined;
+    let smartIntel: string[] | undefined;
 
     try {
       // Fresh state for (re)runs
@@ -320,6 +321,73 @@ export class Runner {
         }
       }
 
+      // 3c. Post-agent correlation pass + AI chain & escalation analyst (small findings → higher-severity chains + smart next steps)
+      if (!aborted()) {
+        await patchAudit({ phase: 'Chain & escalation analysis', progress: 90 });
+        try {
+          const moreChains = await correlateFindings(ctx, findings);
+          if (moreChains.length > 0) log('info', `Correlation (post-agent) — ${moreChains.length} additional chain finding(s)`);
+        } catch (err) {
+          log('error', `Correlation pass failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const chainModelReady = await llmConfigured(auditInput.userId);
+        if (chainModelReady) {
+          log('ai', '▶ Chain & escalation analyst — combining findings into higher-severity chains and planning next tests');
+          try {
+            const res = await chainAnalysisAI({ ...auditInput, scope }, findings);
+            if (res) {
+              let added = 0;
+              for (const c of res.chains) {
+                const srcs = c.from
+                  .map((fid) => findings.find((f) => f.id === fid))
+                  .filter((x): x is Finding => Boolean(x));
+                if (srcs.length === 0) continue;
+                const created = await addFinding({
+                  title: c.title.slice(0, 180),
+                  severity: c.severity,
+                  cvss: c.cvss,
+                  category: 'chain',
+                  technique: 'chain-ai',
+                  asset: auditInput.targetUrl,
+                  url: srcs.find((x) => x.url)?.url || auditInput.targetUrl,
+                  description:
+                    c.rationale +
+                    (c.steps.length > 0 ? `\n\nExploitation path:\n${c.steps.map((st, i) => `${i + 1}. ${st}`).join('\n')}` : ''),
+                  impact: c.impact,
+                  remediation: c.remediation,
+                  confidence: 'medium',
+                  verified: false,
+                  evidence: srcs.map((m) => ({
+                    label: `Combined finding: [${m.severity}] ${m.title}`,
+                    content: `${m.url || m.asset}\nFinding id: ${m.id}\n${m.description.slice(0, 400)}`,
+                  })),
+                  tags: ['chain', 'ai-chain'],
+                  chain: { from: c.from, rule: 'ai-chain-analyst' },
+                });
+                if (created) added++;
+              }
+              if (res.nextSteps.length > 0) {
+                const intel = res.nextSteps.map(
+                  (n) =>
+                    `${n.title} — ${n.why}${n.target ? ` · target: ${n.target}` : ''}${n.payload ? ` · test: ${n.payload}` : ''}`
+                );
+                smartIntel = intel;
+                await patchAudit({ smartIntel: intel });
+                log('ai', `Smart intelligence — ${res.nextSteps.length} next-step exploitation idea(s) saved`);
+                for (const line of intel) log('ai', `Next: ${line.slice(0, 240)}`);
+              }
+              log('ai', `Chain analyst finished: ${added} new AI chain(s) from ${findings.length} finding(s), ${res.nextSteps.length} next step(s) (${res.model})`);
+            } else {
+              log('ai', 'Chain analyst returned nothing usable');
+            }
+          } catch (err) {
+            log('error', `Chain analyst failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        } else {
+          log('info', 'Chain analyst skipped — no LLM key configured');
+        }
+      }
+
       // 4. Duplicate check (local + public search)
       if (!aborted()) {
         await patchAudit({ phase: 'Duplicate check', progress: 92 });
@@ -415,7 +483,7 @@ export class Runner {
         await patchAudit({ phase: 'Report writer', progress: 97 });
         log('phase', '▶ Report writer — drafting the bug bounty report');
         try {
-          const report = buildTemplateReport({ ...auditInput, scope, summary: summaryText }, findings);
+          const report = buildTemplateReport({ ...auditInput, scope, summary: summaryText, smartIntel }, findings);
           await patchAudit({ report, reportAt: nowIso(), reportEngine: 'template' });
           log('info', `Report drafted (${report.length} chars) — open the audit to upgrade it with AI or download it`);
         } catch (err) {

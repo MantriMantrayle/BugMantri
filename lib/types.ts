@@ -52,6 +52,14 @@ export interface AuditOptions {
 
 export type AuditStatus = 'queued' | 'running' | 'completed' | 'failed' | 'stopped';
 
+export interface AuditPlan {
+  mode?: string;
+  targets?: string[];
+  rules?: string[];
+  avoid?: string[];
+  focus?: string[];
+}
+
 export interface Audit {
   id: string;
   userId?: string;
@@ -79,6 +87,8 @@ export interface Audit {
   report?: string;
   reportAt?: string;
   reportEngine?: 'template' | 'ai';
+  plan?: AuditPlan;
+  smartIntel?: string[];
   techniques?: {
     id: string;
     name: string;
@@ -406,6 +416,8 @@ export const CATEGORY_LABELS: Record<string, string> = {
   ssrf: 'SSRF',
   csrf: 'CSRF',
   idor: 'IDOR',
+  ssti: 'SSTI',
+  domxss: 'DOM XSS',
   captcha: 'CAPTCHA',
   agent: 'AI Agent',
   exposures: 'Exposure',

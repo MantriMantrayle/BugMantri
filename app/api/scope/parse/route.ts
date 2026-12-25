@@ -1,42 +1,46 @@
 import { NextRequest } from 'next/server';
 import { guard, readJson } from '@/lib/api';
-import { parseScopeText } from '@/lib/scope';
-import { analyzeScopeAI, llmConfigured } from '@/lib/llm';
+import { analyzePlanAI, llmConfigured } from '@/lib/llm';
+import { buildHeuristicPlan, mergeAiPlan, planToScope, summarizeFiles, type PlanFile } from '@/lib/intake';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const g = await guard(req);
   if (g.response) return g.response;
-  const body = await readJson<{ text?: string; targetUrl?: string; useAi?: boolean }>(req);
-  const text = body.text || '';
-  const heuristic = parseScopeText(text);
-  let scope = heuristic;
+  const body = await readJson<{ text?: string; targetUrl?: string; useAi?: boolean; files?: PlanFile[] }>(req);
+  const text = String(body.text || '');
+  const files: PlanFile[] = Array.isArray(body.files)
+    ? body.files
+        .slice(0, 6)
+        .map((f) => ({ name: String(f?.name || 'attachment').slice(0, 120), content: String(f?.content || '').slice(0, 300_000) }))
+    : [];
+  const fileSummary = summarizeFiles(files);
+  const heuristic = buildHeuristicPlan(text, files, body.targetUrl ? String(body.targetUrl) : '');
+  let plan = heuristic;
   let aiUsed = false;
 
-  if (body.useAi && text.trim() && (await llmConfigured(g.user.id))) {
-    const ai = await analyzeScopeAI(text, body.targetUrl || '', g.user.id);
-    if (ai && (ai.inScope.length > 0 || ai.outOfScope.length > 0)) {
-      const merged = {
-        inScope: [...new Set([...heuristic.inScope, ...ai.inScope])],
-        outOfScope: [...new Set([...heuristic.outOfScope, ...ai.outOfScope])],
-        notes: ai.notes || heuristic.notes,
-        source: 'ai' as const,
-      };
-      merged.inScope = merged.inScope.filter((h) => !merged.outOfScope.includes(h));
-      scope = merged;
-      aiUsed = true;
+  if (body.useAi && (text.trim() || files.length || body.targetUrl) && (await llmConfigured(g.user.id))) {
+    const promptText =
+      text.trim() ||
+      `Target URL: ${body.targetUrl || ''}\nAttached files: ${files.map((f) => f.name).join(', ')}\nDetected hosts: ${fileSummary.hosts.join(', ')}`;
+    const ai = await analyzePlanAI(promptText, fileSummary.contextText, g.user.id);
+    if (ai) {
+      plan = mergeAiPlan(ai as Parameters<typeof mergeAiPlan>[0], heuristic, files);
+      aiUsed = plan.source === 'ai';
     }
   }
-
-  // If target host is missing from in-scope and no list exists at all, add the target host.
-  if (body.targetUrl && scope.inScope.length === 0) {
-    try {
-      scope = { ...scope, inScope: [new URL(body.targetUrl.startsWith('http') ? body.targetUrl : `https://${body.targetUrl}`).hostname] };
-    } catch {
-      /* ignore */
-    }
+  if (plan.targetUrl && !plan.inScope.includes(hostOfSafe(plan.targetUrl)) && plan.inScope.length === 0) {
+    plan.inScope = [hostOfSafe(plan.targetUrl)];
   }
+  const scope = planToScope(plan);
+  return Response.json({ scope, plan, aiUsed, files: fileSummary.files });
+}
 
-  return Response.json({ scope, aiUsed });
+function hostOfSafe(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
 }

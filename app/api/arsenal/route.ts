@@ -4,11 +4,11 @@ import { toolReport } from '@/lib/engine/exec';
 import { knowledgeStats, searchKnowledge } from '@/lib/knowledge';
 import { getSettings } from '@/lib/settings';
 import { MODULE_LIST } from '@/lib/moduleList';
-import { TOOL_BINS } from '@/lib/toolCatalog';
+import { TOOL_CATALOG } from '@/lib/toolCatalog';
 
 export const dynamic = 'force-dynamic';
 
-const TOOLS = [...new Set(['tesseract', ...TOOL_BINS])];
+const SERVER_BINS = [...new Set(['tesseract', ...TOOL_CATALOG.filter((t) => t.bin && t.install !== 'manual' && t.install !== 'desktop').map((t) => t.bin as string)])];
 
 const AGENTS = [
   {
@@ -16,7 +16,7 @@ const AGENTS = [
     name: 'Deterministic technique modules',
     role: 'Scanner fleet',
     description:
-      '14 independent check modules (recon, headers, cookies, methods, CORS, TLS, exposures, XSS, SQLi, redirect, traversal, SSRF, CSRF, nuclei) — each runs its own curl/openssl probes and reports findings separately.',
+      '19 independent check modules (recon, headers, cookies, methods, CORS, TLS, exposures, XSS, SQLi, redirect, traversal, SSRF, SSTI, DOM XSS, CSRF, broken object access, IDOR, CAPTCHA, nuclei) — each runs its own curl/openssl probes and reports findings separately.',
   },
   {
     id: 'agent',
@@ -38,6 +38,13 @@ const AGENTS = [
     role: 'Graph / chain builder',
     description:
       'Links findings across techniques into chain findings with raised severity (CORS + session, XSS + weak cookie, SQLi + login, secrets + surface, redirect + auth, …) and renders the attack graph.',
+  },
+  {
+    id: 'chain-ai',
+    name: 'Chain & escalation analyst (AI)',
+    role: 'Smart intelligence',
+    description:
+      'LLM agent that reads all findings (including low/info) and builds multi-finding exploitation chains that escalate severity, plus concrete rare-bug next steps (SSTI→RCE, unauth IDOR, DOM XSS→one-click ATO, auth bypass, exposed-secret escalation…).',
   },
   {
     id: 'duplicate',
@@ -63,7 +70,7 @@ export async function GET(req: NextRequest) {
   const g = await guard(req);
   if (g.response) return g.response;
   const q = (req.nextUrl.searchParams.get('q') || '').trim();
-  const tools = await toolReport(TOOLS);
+  const tools = await toolReport(SERVER_BINS);
   const knowledge = knowledgeStats();
   const settings = await getSettings(g.user.id);
   const hits = q ? searchKnowledge(q, 6) : [];

@@ -40,8 +40,8 @@ export const AGENT_ROSTER: AgentSpec[] = [
     name: 'Injection Specialist',
     stage: 'Input testing',
     description:
-      'Reflected XSS markers, quote-based SQL error signatures, open redirects, path traversal and SSRF probes with real curl evidence.',
-    skills: ['XSS', 'SQLi', 'SSRF', 'traversal', 'open redirect'],
+      'Reflected XSS, quote-based SQL errors, SSTI template arithmetic (→ RCE), DOM XSS sink analysis, open redirects, path traversal and SSRF probes with real curl evidence.',
+    skills: ['XSS', 'SQLi', 'SSTI', 'DOM XSS', 'SSRF', 'traversal', 'open redirect'],
   },
   {
     id: 'access',
@@ -76,6 +76,15 @@ export const AGENT_ROSTER: AgentSpec[] = [
     description:
       'Links findings across techniques into chain findings with raised severity (e.g. CORS + session → account data theft) and builds the attack graph.',
     skills: ['8 chain rules', 'graph', 'severity escalation'],
+  },
+  {
+    id: 'chain-ai',
+    name: 'Chain & Escalation Analyst',
+    stage: 'Smart intelligence',
+    description:
+      'Reads every finding — including low and informational signals — and builds multi-step exploitation chains that raise severity (low→medium/high/critical), then proposes rare, high-value next tests (SSTI→RCE, unauth IDOR, DOM XSS→one-click ATO, auth bypass, exposed-secret escalation, GraphQL/JWT/cache chains) tailored to the target.',
+    skills: ['exploitation chains', 'severity escalation', 'ATO paths', 'RCE chains', 'next-step intel'],
+    modelRole: 'exploit',
   },
   {
     id: 'duplicate',

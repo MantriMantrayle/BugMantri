@@ -209,8 +209,9 @@ export default function ArsenalPage() {
               <div>
                 <div className="card-title">Tool arsenal</div>
                 <div className="card-sub">
-                  Tools the engine can execute server-side. Optional ones are skipped gracefully when missing; on Linux hosts{' '}
-                  <span className="mono">scripts/install-tools.sh</span> downloads nuclei + subfinder.
+                  Server-side tools installed by <span className="mono">scripts/install-tools.sh</span> in the Docker image — this list reflects live{' '}
+                  <span className="mono">command -v</span> checks on the server. Desktop and external platforms (Wireshark, Metasploit, Splunk, …) are in the{' '}
+                  <Link href="/toolbox" className="link">Toolbox</Link>.
                 </div>
               </div>
             </div>

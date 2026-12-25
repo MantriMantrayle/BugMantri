@@ -328,6 +328,7 @@ export default function SettingsPage() {
     'dirsearch', 'nikto', 'whatweb', 'wafw00f', 'arjun', 'amass', 'tcpdump', 'tshark', 'hydra', 'john', 'hashcat', 'testssl.sh', 'jwt_tool',
     'jadx', 'apktool', 'frida', 'mobsf', 'objection', 'semgrep', 'gitleaks', 'trufflehog', 'trivy', 'grype', 'syft', 'checkov',
     'slither', 'forge', 'docker', 'prowler', 'secretsdump.py', 'scout', 'smbclient', 'burpsuite', 'aderyn',
+    'assetfinder', 'httprobe', 'waybackurls', 'photon', 'enum4linux', 'censys', 'helm', 'kubectl', 'gcloud', 'az',
   ];
 
   return (

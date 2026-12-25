@@ -25,6 +25,8 @@ const INSTALL_LABEL: Record<string, string> = {
   apt: 'apt (Docker)',
   pip: 'pip (Docker)',
   github: 'GitHub release (Docker)',
+  vendor: 'vendor download (Docker)',
+  source: 'built from source (Docker)',
   desktop: 'desktop app',
   manual: 'external / self-hosted',
 };

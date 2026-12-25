@@ -82,6 +82,20 @@ export function buildTemplateReport(audit: Audit, findings: Finding[]): string {
       lines.push(`- **[${c.severity.toUpperCase()}] ${c.title}** — ${c.description || c.impact || ''}`);
     }
   }
+  if (audit.smartIntel && audit.smartIntel.length) {
+    lines.push('');
+    lines.push('## Next exploitation steps (smart intelligence)');
+    lines.push('');
+    audit.smartIntel.slice(0, 10).forEach((idea, i) => lines.push(`${i + 1}. ${idea}`));
+  }
+  if (audit.plan && (audit.plan.rules?.length || audit.plan.avoid?.length)) {
+    lines.push('');
+    lines.push('## Intake plan — coverage & constraints');
+    lines.push('');
+    if (audit.plan.focus?.length) lines.push(`- **Priority focus:** ${audit.plan.focus.join('; ')}`);
+    if (audit.plan.rules?.length) lines.push(`- **Rules (what to perform):** ${audit.plan.rules.join('; ')}`);
+    if (audit.plan.avoid?.length) lines.push(`- **Restrictions (what not to do):** ${audit.plan.avoid.join('; ')}`);
+  }
   lines.push('');
   lines.push('## Notes');
   lines.push('');

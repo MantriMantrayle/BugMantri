@@ -9,6 +9,9 @@ import { idorModule } from './idor';
 import { captchaModule } from './captcha';
 import { tlsModule } from './tls';
 import { nucleiModule } from './nuclei';
+import { sstiModule } from './ssti';
+import { domxssModule } from './domxss';
+import { accessModule } from './access';
 
 // Order matters: recon always runs first and populates the parameter/form surface.
 export const MODULES: CheckModule[] = [
@@ -24,7 +27,10 @@ export const MODULES: CheckModule[] = [
   redirectModule,
   traversalModule,
   ssrfModule,
+  sstiModule,
+  domxssModule,
   csrfModule,
+  accessModule,
   idorModule,
   captchaModule,
   nucleiModule,

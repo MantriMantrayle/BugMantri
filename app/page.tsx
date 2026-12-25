@@ -24,7 +24,7 @@ const HERO_LOG: { type: string; text: string }[] = [
   { type: 'phase', text: '▶ CORS Misconfiguration' },
   { type: 'cmd', text: "curl -sS -k -i --compressed -H 'Origin: https://evil.bugmantri.test' -X GET https://staging.acme.example/api/me" },
   { type: 'finding', text: '[HIGH] CORS reflects any Origin with credentials (arbitrary-origin data theft)' },
-  { type: 'phase', text: '▶ Reflected XSS · SQL Injection · Exposures · 8 more techniques' },
+  { type: 'phase', text: '▶ SSTI · DOM XSS · SQLi · SSRF · IDOR · 14 more techniques' },
   { type: 'finding', text: '[HIGH] SQL injection in parameter "id" (You have an error in your SQL syntax)' },
   { type: 'finding', text: '[MEDIUM] Reflected XSS via parameter "q"' },
   { type: 'finding', text: '[HIGH] Chain: reflective CORS + authenticated session → cross-origin account data theft' },
@@ -240,7 +240,7 @@ export default function LandingPage() {
               </div>
               <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {[
-                  'All 16 scan techniques + attack graph',
+                  'All 19 scan techniques + attack graph + AI chain analyst',
                   'Unlimited audits & continuous schedules',
                   'AI triage with your own DeepSeek / OpenRouter key',
                   'Duplicate search across public reports',

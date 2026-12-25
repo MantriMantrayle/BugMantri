@@ -99,10 +99,18 @@ export async function runExploitAgent(
     .map((f) => `- [${f.severity}] (${f.category}) ${f.title} — ${f.url || f.asset}`)
     .join('\n');
 
+  const planLines = [
+    ctx.audit.plan?.focus?.length ? `Priority focus areas from the intake plan: ${ctx.audit.plan.focus.join('; ')}` : '',
+    ctx.audit.plan?.rules?.length ? `Program rules (what to perform): ${ctx.audit.plan.rules.slice(0, 8).join('; ')}` : '',
+    ctx.audit.plan?.avoid?.length ? `Program restrictions (what NOT to do): ${ctx.audit.plan.avoid.slice(0, 8).join('; ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
   const systemPrompt = `You are BugMantri's autonomous exploitation agent — a senior penetration tester working inside a server-side sandbox.
 Target: ${ctx.targetUrl}
 In-scope hosts (ONLY these may be contacted): ${ctx.scope.inScope.join(', ') || ctx.targetHost}
 Detected technologies: ${tech}
+${planLines}
 
 You can run commands made of these binaries only: ${ALLOWED_BINS.join(', ')} (pipes allowed; no command substitution; no file writes; max 15 requests total; no brute force, no DoS, no state-changing requests other than harmless POST probes).
 

@@ -3,7 +3,7 @@
 // scripts/install-tools.sh in the Docker image), desktop (GUI app for your own machine) or manual
 // (external service, self-hosted platform or repo you clone yourself).
 
-export type ToolInstall = 'core' | 'apt' | 'pip' | 'github' | 'desktop' | 'manual';
+export type ToolInstall = 'core' | 'apt' | 'pip' | 'github' | 'vendor' | 'source' | 'desktop' | 'manual';
 
 export interface CatalogTool {
   name: string;
@@ -52,12 +52,12 @@ export const TOOL_CATALOG: CatalogTool[] = [
   // ---------- Recon & OSINT ----------
   t('subfinder', 'subfinder', 'Recon & OSINT', 'github', 'Passive subdomain enumeration from dozens of public sources.', PD('subfinder')),
   t('amass', 'amass', 'Recon & OSINT', 'github', 'OWASP attack-surface mapping, subdomain and DNS enumeration.', 'https://github.com/owasp-amass/amass'),
-  t('assetfinder', 'assetfinder', 'Recon & OSINT', 'manual', 'Find domains and subdomains related to a target (Go install).', 'https://github.com/tomnomnom/assetfinder'),
+  t('assetfinder', 'assetfinder', 'Recon & OSINT', 'source', 'Find domains and subdomains related to a target (Go install).', 'https://github.com/tomnomnom/assetfinder'),
   t('httpx', 'httpx', 'Recon & OSINT', 'github', 'Fast HTTP probing, status, title, TLS and technology detection.', PD('httpx')),
-  t('httprobe', 'httprobe', 'Recon & OSINT', 'manual', 'Probe a list of hosts for live HTTP and HTTPS services.', 'https://github.com/tomnomnom/httprobe'),
+  t('httprobe', 'httprobe', 'Recon & OSINT', 'github', 'Probe a list of hosts for live HTTP and HTTPS services.', 'https://github.com/tomnomnom/httprobe'),
   t('katana', 'katana', 'Recon & OSINT', 'github', 'Next-generation web crawler with JS parsing and endpoint discovery.', PD('katana')),
   t('gau', 'gau', 'Recon & OSINT', 'github', 'Fetch known URLs from Wayback, Common Crawl, URLScan and AlienVault.', 'https://github.com/lc/gau'),
-  t('waybackurls', 'waybackurls', 'Recon & OSINT', 'manual', 'Fetch URLs from the Wayback Machine for a domain (Go install).', 'https://github.com/tomnomnom/waybackurls'),
+  t('waybackurls', 'waybackurls', 'Recon & OSINT', 'github', 'Fetch URLs from the Wayback Machine for a domain (Go install).', 'https://github.com/tomnomnom/waybackurls'),
   t('urlfinder', 'urlfinder', 'Recon & OSINT', 'github', 'Passive URL discovery from public sources and archives.', PD('urlfinder')),
   t('uncover', 'uncover', 'Recon & OSINT', 'github', 'Query Shodan, Censys, FOFA and Quake through one API.', PD('uncover')),
   t('theHarvester', undefined, 'Recon & OSINT', 'manual', 'Emails, subdomains, hosts and employee names from public sources.', 'https://github.com/laramies/theHarvester'),
@@ -66,9 +66,9 @@ export const TOOL_CATALOG: CatalogTool[] = [
   t('holehe', 'holehe', 'Recon & OSINT', 'pip', 'Check whether an email address is registered on many websites.', 'https://github.com/megadose/holehe'),
   t('spiderfoot', 'spiderfoot', 'Recon & OSINT', 'manual', 'Automated OSINT and threat-intelligence collection platform.', 'https://github.com/smicallef/spiderfoot'),
   t('metagoofil', 'metagoofil', 'Recon & OSINT', 'manual', 'Extract metadata from public documents (PDF, Office, etc.).', 'https://github.com/opsdisk/metagoofil'),
-  t('photon', 'photon', 'Recon & OSINT', 'manual', 'Fast OSINT crawler that extracts endpoints, keys and emails.', 'https://github.com/s0md3v/Photon'),
+  t('photon', 'photon', 'Recon & OSINT', 'source', 'Fast OSINT crawler that extracts endpoints, keys and emails.', 'https://github.com/s0md3v/Photon'),
   t('shodan', 'shodan', 'Recon & OSINT', 'manual', 'Shodan CLI for internet-exposed devices and services.', 'https://cli.shodan.io/'),
-  t('censys', 'censys', 'Recon & OSINT', 'manual', 'Censys CLI for certificate and internet host search.', 'https://github.com/censys/censys-python'),
+  t('censys', 'censys', 'Recon & OSINT', 'pip', 'Censys CLI for certificate and internet host search.', 'https://github.com/censys/censys-python'),
   t('maltego', undefined, 'Recon & OSINT', 'desktop', 'Graph-based OSINT and link-analysis desktop application.', 'https://www.maltego.com/'),
   t('spiderfoot-hx', undefined, 'Recon & OSINT', 'manual', 'Hosted SpiderFoot for automated OSINT investigations.', 'https://www.spiderfoot.net/'),
 
@@ -162,7 +162,7 @@ export const TOOL_CATALOG: CatalogTool[] = [
   t('impacket', 'secretsdump.py', 'Exploitation & Red Team', 'pip', 'Windows protocol toolkit: secretsdump, psexec, ntlmrelayx and more.', 'https://github.com/fortra/impacket'),
   t('netexec', undefined, 'Exploitation & Red Team', 'manual', 'Network service exploitation suite (CrackMapExec successor).', 'https://github.com/Pennyw0rth/NetExec'),
   t('smbmap', 'smbmap', 'Exploitation & Red Team', 'pip', 'SMB share enumeration and permission testing.', 'https://github.com/ShawnDEvans/smbmap'),
-  t('enum4linux', 'enum4linux', 'Exploitation & Red Team', 'manual', 'Windows/Samba enumeration of users, shares and policies.', 'https://github.com/CiscoCXSecurity/enum4linux'),
+  t('enum4linux', 'enum4linux', 'Exploitation & Red Team', 'source', 'Windows/Samba enumeration of users, shares and policies.', 'https://github.com/CiscoCXSecurity/enum4linux'),
   t('smbclient', 'smbclient', 'Exploitation & Red Team', 'apt', 'SMB/CIFS client for browsing Windows shares.', 'https://www.samba.org/'),
   t('rpcclient', 'rpcclient', 'Exploitation & Red Team', 'apt', 'MS-RPC client for Windows domain enumeration.', 'https://www.samba.org/'),
   t('ldapsearch', 'ldapsearch', 'Exploitation & Red Team', 'apt', 'LDAP query tool from ldap-utils for directory enumeration.', 'https://www.openldap.org/'),
@@ -292,10 +292,10 @@ export const TOOL_CATALOG: CatalogTool[] = [
   t('prowler', 'prowler', 'Cloud, Containers & Kubernetes', 'github', 'Multi-cloud security auditing for AWS, Azure, GCP and Kubernetes.', 'https://github.com/prowler-cloud/prowler'),
   t('scoutsuite', 'scout', 'Cloud, Containers & Kubernetes', 'pip', 'Multi-cloud security auditing tool.', 'https://github.com/nccgroup/ScoutSuite'),
   t('aws', 'aws', 'Cloud, Containers & Kubernetes', 'apt', 'AWS command-line interface.', 'https://aws.amazon.com/cli/'),
-  t('azure-cli', 'az', 'Cloud, Containers & Kubernetes', 'manual', 'Azure command-line interface.', 'https://learn.microsoft.com/cli/azure/'),
-  t('gcloud', 'gcloud', 'Cloud, Containers & Kubernetes', 'manual', 'Google Cloud command-line interface.', 'https://cloud.google.com/sdk/docs/install'),
-  t('kubectl', 'kubectl', 'Cloud, Containers & Kubernetes', 'manual', 'Kubernetes command-line client.', 'https://kubernetes.io/docs/tasks/tools/'),
-  t('helm', 'helm', 'Cloud, Containers & Kubernetes', 'manual', 'Kubernetes package manager.', 'https://helm.sh/'),
+  t('azure-cli', 'az', 'Cloud, Containers & Kubernetes', 'apt', 'Azure command-line interface.', 'https://learn.microsoft.com/cli/azure/'),
+  t('gcloud', 'gcloud', 'Cloud, Containers & Kubernetes', 'vendor', 'Google Cloud command-line interface.', 'https://cloud.google.com/sdk/docs/install'),
+  t('kubectl', 'kubectl', 'Cloud, Containers & Kubernetes', 'vendor', 'Kubernetes command-line client.', 'https://kubernetes.io/docs/tasks/tools/'),
+  t('helm', 'helm', 'Cloud, Containers & Kubernetes', 'github', 'Kubernetes package manager.', 'https://helm.sh/'),
   t('k9s', undefined, 'Cloud, Containers & Kubernetes', 'manual', 'Terminal UI to manage Kubernetes clusters.', 'https://github.com/derailed/k9s'),
   t('kube-bench', 'kube-bench', 'Cloud, Containers & Kubernetes', 'github', 'Check Kubernetes clusters against CIS benchmarks.', 'https://github.com/aquasecurity/kube-bench'),
   t('kube-hunter', undefined, 'Cloud, Containers & Kubernetes', 'manual', 'Hunt for security weaknesses in Kubernetes clusters.', 'https://github.com/aquasecurity/kube-hunter'),
@@ -377,7 +377,7 @@ export const TOOL_CATALOG: CatalogTool[] = [
   t('cast', 'cast', 'Web3 & Smart Contracts', 'github', 'Foundry CLI for Ethereum RPC calls and transactions.', 'https://github.com/foundry-rs/foundry'),
   t('anvil', 'anvil', 'Web3 & Smart Contracts', 'github', 'Local Ethereum development node from Foundry.', 'https://github.com/foundry-rs/foundry'),
   t('chisel', 'chisel', 'Web3 & Smart Contracts', 'github', 'Solidity REPL from Foundry.', 'https://github.com/foundry-rs/foundry'),
-  t('aderyn', 'aderyn', 'Web3 & Smart Contracts', 'github', 'Rust-based Solidity static analyzer.', 'https://github.com/Cyfrin/aderyn'),
+  t('aderyn', 'aderyn', 'Web3 & Smart Contracts', 'manual', 'Rust-based Solidity static analyzer (upstream retired prebuilt binaries — install manually with Cargo).', 'https://github.com/Cyfrin/aderyn'),
   t('mythril', undefined, 'Web3 & Smart Contracts', 'manual', 'Symbolic execution security analyzer for EVM bytecode.', 'https://github.com/ConsenSys/mythril'),
   t('echidna', undefined, 'Web3 & Smart Contracts', 'manual', 'Property-based fuzzer for Ethereum smart contracts.', 'https://github.com/crytic/echidna'),
   t('medusa-web3', undefined, 'Web3 & Smart Contracts', 'manual', 'Go-based smart-contract fuzzer.', 'https://github.com/crytic/medusa'),

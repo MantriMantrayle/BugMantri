@@ -544,3 +544,231 @@ export async function writeReportAI(audit: Audit, findings: Finding[]): Promise<
   );
   return r.ok && r.content.trim() ? r.content.trim() : null;
 }
+
+// ---- Intake planner: turns a pasted bug-bounty program brief into a structured plan ----
+
+export async function analyzePlanAI(
+  text: string,
+  fileContext: string,
+  userId?: string
+): Promise<Record<string, unknown> | null> {
+  const learned = await feedbackExamples(userId);
+  const r = await llmChat(
+    'plan-intake',
+    [
+      {
+        role: 'system',
+        content:
+          'You are a senior bug bounty program analyst and triager. Read the pasted brief (and any attached HAR/OpenAPI/Postman/Burp summary) and turn it into a concrete testing plan for an automated black-box web security scanner.\n' +
+          'Reply with ONLY one JSON object:\n' +
+          '{"name":"short audit name","targetUrl":"primary URL to test (https://...)","description":"2-4 sentence summary of the target/program and what matters most","mode":"website|program|network","inScope":["hostnames or wildcards"],"outOfScope":["hostnames or wildcards"],"targets":["concrete URLs/assets/APIs/mobile apps mentioned"],"rules":["what the tester must do / is allowed to do"],"avoid":["what not to do: destructive tests, DoS, out-of-scope hosts, restricted paths, rate limits, social engineering, etc."],"focus":["highest-value vulnerability classes to prioritise for THIS target based on its features, e.g. IDOR, auth bypass, SSTI, SSRF, XSS, business logic, JWT, file upload, GraphQL, race conditions"],"notes":"one-line summary of testing rules"}\n' +
+          'Rules: never invent hosts or assets that are not present in the text or attachments; inScope/outOfScope are bare hostnames or wildcard domains (no URLs, no paths); keep arrays concise (max 12 items, each under 200 chars); if no target URL is explicit, derive https://<first non-wildcard in-scope host>; if the text is a bare target description, fill sensible defaults. Include what to perform and what not to perform exactly as stated in the brief.' +
+          (learned ? `\n\nLessons from previous audits:\n${learned}` : ''),
+      },
+      {
+        role: 'user',
+        content: `Pasted brief / description:\n${text.slice(0, 14_000)}${fileContext ? `\n\nAttached file analysis:\n${fileContext.slice(0, 6000)}` : ''}`,
+      },
+    ],
+    { userId, maxTokens: 2200, timeoutMs: 70_000, role: 'scope' }
+  );
+  if (!r.ok) return null;
+  const parsed = extractJson<Record<string, unknown>>(r.content, {});
+  if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length === 0) return null;
+  return parsed;
+}
+
+// ---- Chain & escalation analyst: combines findings into higher-severity chains + smart next steps ----
+
+export interface AiChain {
+  title: string;
+  severity: Severity;
+  cvss: number;
+  from: string[];
+  rationale: string;
+  steps: string[];
+  impact: string;
+  remediation: string;
+}
+
+export interface AiNextStep {
+  title: string;
+  why: string;
+  target: string;
+  payload?: string;
+}
+
+export interface AiChainResult {
+  chains: AiChain[];
+  nextSteps: AiNextStep[];
+  model: string;
+}
+
+const CHAIN_SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+const CHAIN_SEV_CVSS: Record<Severity, number> = { critical: 9.1, high: 8.1, medium: 6.1, low: 3.7, info: 0 };
+
+function chainSev(v: unknown): Severity {
+  const s = String(v || '').toLowerCase();
+  if (s.startsWith('crit')) return 'critical';
+  if (s.startsWith('high')) return 'high';
+  if (s.startsWith('med')) return 'medium';
+  if (s.startsWith('low')) return 'low';
+  if (s.startsWith('info')) return 'info';
+  return 'medium';
+}
+
+function parseChainJson(content: string): { chains?: unknown; next_steps?: unknown } | null {
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const attempts: string[] = [];
+  if (fenced) attempts.push(fenced[1]);
+  const marker = content.indexOf('{"chains"');
+  if (marker >= 0) attempts.push(content.slice(marker));
+  attempts.push(content);
+  for (const a of attempts) {
+    const start = a.indexOf('{');
+    const end = a.lastIndexOf('}');
+    if (start < 0 || end <= start) continue;
+    const parsed = safeJson<{ chains?: unknown; next_steps?: unknown } | null>(a.slice(start, end + 1), null);
+    if (parsed && (Array.isArray(parsed.chains) || Array.isArray(parsed.next_steps))) return parsed;
+  }
+  return null;
+}
+
+export async function chainAnalysisAI(audit: Audit, findings: Finding[]): Promise<AiChainResult | null> {
+  const sevOrderNum: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+  const base = findings
+    .filter((f) => f.category !== 'chain' && f.category !== 'recon')
+    .sort((a, b) => (sevOrderNum[a.severity] ?? 5) - (sevOrderNum[b.severity] ?? 5))
+    .slice(0, 18);
+  if (base.length === 0) return null;
+  const learned = await feedbackExamples(audit.userId);
+  const existingChains = findings
+    .filter((f) => f.category === 'chain')
+    .map((f) => f.title)
+    .slice(0, 12);
+
+  const list = base
+    .map((f) => {
+      return `- id=${f.id} | ${f.severity.toUpperCase()} ${f.cvss} | ${f.title} (${f.category}) | ${f.url || f.asset} | ${String(f.description || '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 170)}`;
+    })
+    .join('\n');
+
+  const plan = audit.plan
+    ? [
+        audit.plan.focus?.length ? `Priority focus areas: ${audit.plan.focus.join('; ')}` : '',
+        audit.plan.rules?.length ? `Program rules (what to perform): ${audit.plan.rules.slice(0, 8).join('; ')}` : '',
+        audit.plan.avoid?.length ? `Program restrictions (what not to do): ${audit.plan.avoid.slice(0, 8).join('; ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
+  const r = await llmChat(
+    'chain-analysis',
+    [
+      {
+        role: 'system',
+        content:
+          'You are a world-class bug bounty hunter and exploitation-chain specialist. You receive every algorithmic finding from a black-box audit, including low and informational signals.\n' +
+          'Tasks:\n' +
+          '1) Build exploitation CHAINS that combine findings into a higher-severity real-world impact: low→medium/high/critical, medium→high/critical, high→critical. Think like a professional attacker: authentication bypass, account takeover (ato), RCE, data theft, cloud takeover, CSRF + state change, XSS + cookie/session, IDOR + PII, exposed secrets + login, open redirect + OAuth/token, CORS + credentialed data, directory listing + secrets, SSRF + metadata, SSTI + RCE, misconfiguration + injection, info leak + chaining.\n' +
+          '2) Suggest "next_steps": concrete follow-up tests that could uncover rare, high-impact bugs for THIS exact target based on the observed findings/endpoints — e.g. SSTI→RCE, unauthenticated IDOR enumeration, DOM XSS→one-click ATO, JWT/OAuth flaws, prototype pollution, GraphQL IDOR/batching, HTTP request smuggling/cache poisoning, file-upload RCE, race conditions/business logic, default admin panels/credentials, CORS+token theft. Each next step must reference an observed finding or endpoint and say what to send/look for.\n' +
+          'Hard rules: use ONLY the provided finding ids in "from"; every chain must reference at least 2 real finding ids (or 1 finding when adding a concrete escalation test); do not repeat the existing chains listed; never invent evidence or endpoints; be specific, technical and concise; return at most 3 chains and at most 4 next_steps; keep every text field short so the JSON fits.\n' +
+          'Reply with ONLY one JSON object: {"chains":[{"title":"Chain: <short title>","severity":"critical|high|medium|low","cvss":9.1,"from":["finding-id","finding-id"],"rationale":"why the combined impact is higher","steps":["concrete exploitation step 1","step 2"],"impact":"business/security impact","remediation":"highest-leverage fix first"}],"next_steps":[{"title":"short idea","why":"what finding/observation motivates it","target":"endpoint or finding reference","payload":"optional safe test/payload"}]}.\n' +
+          (learned ? `\nLessons from previous audits:\n${learned}\n` : ''),
+      },
+      {
+        role: 'user',
+        content:
+          `Target: ${audit.targetUrl}\nIn scope: ${audit.scope.inScope.join(', ') || 'n/a'}\nOut of scope: ${audit.scope.outOfScope.join(', ') || 'none'}\n` +
+          `Description: ${(audit.description || '').slice(0, 500)}\n${plan ? `${plan}\n` : ''}` +
+          `${audit.summary ? `Summary: ${audit.summary.slice(0, 500)}\n` : ''}` +
+          `\nExisting chains (do not repeat):\n${existingChains.length ? existingChains.map((c) => `- ${c}`).join('\n') : '(none)'}\n\n` +
+          `Findings:\n${list}`,
+      },
+    ],
+    { auditId: audit.id, userId: audit.userId, maxTokens: 3800, timeoutMs: 100_000, role: 'exploit' }
+  );
+  if (!r.ok || !r.content.trim()) return null;
+  let parsed = parseChainJson(r.content);
+  let modelUsed = r.model;
+  if (!parsed) {
+    // Reasoning models can spend the output budget before the JSON; retry with a compact prompt.
+    const compactList = base.map((f) => `- id=${f.id} | ${f.severity.toUpperCase()} | ${f.title} (${f.category}) | ${f.url || f.asset}`).join('\n');
+    const r2 = await llmChat(
+      'chain-analysis',
+      [
+        {
+          role: 'system',
+          content:
+            'You are a bug bounty chain-exploitation expert. Using ONLY the finding ids provided, return compact JSON only (no markdown, no prose): ' +
+            '{"chains":[{"title":"Chain: ...","severity":"critical|high|medium|low","cvss":9.1,"from":["id1","id2"],"rationale":"...","steps":["..."],"impact":"...","remediation":"..."}],"next_steps":[{"title":"...","why":"...","target":"...","payload":"..."}]}. ' +
+            'Build up to 3 chains that escalate severity from low/medium to high/critical, and up to 4 concrete rare-bug next steps (SSTI→RCE, unauth IDOR, DOM XSS→ATO, auth/JWT/OAuth, cache/smuggling/race). Keep JSON under 1200 words.',
+        },
+        {
+          role: 'user',
+          content: `Target: ${audit.targetUrl}\nExisting chains: ${existingChains.join(' | ') || '(none)'}\nFindings:\n${compactList}`,
+        },
+      ],
+      { auditId: audit.id, userId: audit.userId, maxTokens: 3200, timeoutMs: 100_000, role: 'exploit' }
+    );
+    if (r2.ok && r2.content.trim()) {
+      parsed = parseChainJson(r2.content);
+      modelUsed = r2.model;
+    }
+  }
+  if (!parsed) {
+    console.warn('[chain-analysis] model returned no parseable JSON');
+    return null;
+  }
+  const validIds = new Set(base.map((f) => f.id));
+  const rawChains = Array.isArray(parsed?.chains) ? (parsed.chains as Record<string, unknown>[]) : [];
+  const chains: AiChain[] = [];
+  for (const c of rawChains) {
+    if (!c || typeof c !== 'object') continue;
+    const ids = Array.isArray(c.from) ? (c.from as unknown[]).filter((x): x is string => typeof x === 'string' && validIds.has(x)) : [];
+    if (ids.length === 0) continue;
+    const rawTitle = String(c.title || '').trim();
+    if (!rawTitle) continue;
+    const title = /^chain:/i.test(rawTitle) ? rawTitle.slice(0, 180) : `Chain: ${rawTitle}`.slice(0, 180);
+    if (findings.some((f) => f.category === 'chain' && f.title.toLowerCase() === title.toLowerCase())) continue;
+    const sev = chainSev(c.severity);
+    const cvssNum = Number(c.cvss);
+    const steps = Array.isArray(c.steps)
+      ? (c.steps as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 400)).slice(0, 8)
+      : [];
+    chains.push({
+      title,
+      severity: sev,
+      cvss: Number.isFinite(cvssNum) && cvssNum >= 0 && cvssNum <= 10 ? cvssNum : CHAIN_SEV_CVSS[sev],
+      from: ids,
+      rationale: String(c.rationale || '').slice(0, 1400) || 'Combined impact of the referenced findings.',
+      steps,
+      impact: String(c.impact || '').slice(0, 900) || 'Combined impact is greater than each individual finding.',
+      remediation: String(c.remediation || '').slice(0, 800) || 'Fix the highest-leverage finding in the chain first.',
+    });
+    if (chains.length >= 6) break;
+  }
+  const rawNext = Array.isArray(parsed?.next_steps) ? (parsed.next_steps as Record<string, unknown>[]) : [];
+  const nextSteps: AiNextStep[] = [];
+  for (const n of rawNext) {
+    if (!n || typeof n !== 'object') continue;
+    const title = String(n.title || '').trim().slice(0, 180);
+    if (!title) continue;
+    nextSteps.push({
+      title,
+      why: String(n.why || '').slice(0, 500),
+      target: String(n.target || '').slice(0, 300),
+      payload: typeof n.payload === 'string' ? n.payload.slice(0, 400) : undefined,
+    });
+    if (nextSteps.length >= 8) break;
+  }
+  if (chains.length === 0 && nextSteps.length === 0) return null;
+  return { chains, nextSteps, model: modelUsed };
+}
+
+export function chainSeverityRank(s: Severity): number {
+  return CHAIN_SEV_RANK[s];
+}

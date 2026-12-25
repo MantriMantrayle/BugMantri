@@ -1,5 +1,5 @@
 import * as store from './store';
-import type { Audit, AuditOptions, ScopeConfig } from './types';
+import type { Audit, AuditOptions, AuditPlan, ScopeConfig } from './types';
 import { nowIso, uid } from './helpers';
 import { parseScopeText } from './scope';
 import { DEFAULT_MODULE_FLAGS } from './engine/checks';
@@ -10,6 +10,7 @@ export interface CreateAuditInput {
   scopeText?: string;
   outOfScopeText?: string;
   description?: string;
+  plan?: AuditPlan;
   scope?: ScopeConfig;
   options?: Partial<AuditOptions>;
   continuous?: boolean;
@@ -60,6 +61,24 @@ function normalizeIdorAccounts(raw: unknown): AuditOptions['idorAccounts'] {
     .filter((a) => a.email.includes('@') && a.password.length > 0)
     .slice(0, 2);
   return accounts.length === 2 ? accounts : undefined;
+}
+
+
+function normalizePlan(raw: unknown): AuditPlan | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Record<string, unknown>;
+  const list = (v: unknown, max = 16) =>
+    Array.isArray(v)
+      ? [...new Set(v.filter((x): x is string => typeof x === 'string').map((x) => x.trim().slice(0, 360)).filter(Boolean))].slice(0, max)
+      : [];
+  const plan: AuditPlan = {
+    mode: typeof p.mode === 'string' ? p.mode.slice(0, 20) : undefined,
+    targets: list(p.targets, 20),
+    rules: list(p.rules, 16),
+    avoid: list(p.avoid, 16),
+    focus: list(p.focus, 14),
+  };
+  return plan.rules?.length || plan.avoid?.length || plan.focus?.length || plan.targets?.length || plan.mode ? plan : undefined;
 }
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
@@ -116,6 +135,7 @@ export async function createAudit(input: CreateAuditInput): Promise<Audit> {
     scopeText: input.scopeText || '',
     outOfScopeText: input.outOfScopeText || '',
     description: input.description || '',
+    plan: normalizePlan(input.plan),
     scope,
     options: defaultAuditOptions(input.options),
     status: 'queued',

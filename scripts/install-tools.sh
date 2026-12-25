@@ -46,7 +46,7 @@ if [ "$IS_ROOT" = "1" ] && command -v apt-get >/dev/null 2>&1; then
     aircrack-ng bettercap reaver macchanger iw hcxdumptool hcxtools bluez \
     yara binwalk foremost sleuthkit testdisk steghide libimage-exiftool-perl gdb strace ltrace binutils file \
     lynis chkrootkit rkhunter clamav jq sqlite3 adb aapt apksigner zipalign httpie awscli dnsrecon dnsenum fierce \
-    perl libxml-writer-perl libjson-perl; do
+    perl libxml-writer-perl libjson-perl libnet-ldap-perl azure-cli; do
     apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1 || true
   done
   rm -rf /var/lib/apt/lists/* 2>/dev/null || true
@@ -132,6 +132,19 @@ install_gh projectdiscovery/cloudlist cloudlist "cloudlist_{ver}_{os}_{arch}.zip
 install_gh projectdiscovery/interactsh interactsh-client "interactsh-client_{ver}_{os}_{arch}.zip"
 install_gh projectdiscovery/proxify proxify "proxify_{ver}_{os}_{arch}.zip"
 install_gh ffuf/ffuf ffuf "ffuf_{ver}_{os}_{arch}.tar.gz"
+install_gh tomnomnom/httprobe httprobe "httprobe-{os}-{arch}-{ver}.tgz"
+install_gh tomnomnom/waybackurls waybackurls "waybackurls-{os}-{arch}-{ver}.tgz"
+install_gh helm/helm helm "helm-{tag}-{os}-{arch}.tar.gz"
+if ! have helm; then
+  # Fallback to the official Helm CDN if the GitHub asset was unavailable.
+  HELM_VER="$(latest_tag helm/helm || echo v3.17.0)"; HELM_VER="${HELM_VER#v}"
+  if curl -fsSL -m 240 "https://get.helm.sh/helm-v${HELM_VER}-${OS}-${ARCH}.tar.gz" -o /tmp/helm.tgz 2>/dev/null; then
+    rm -rf /tmp/helm-x && mkdir -p /tmp/helm-x && tar -xzf /tmp/helm.tgz -C /tmp/helm-x >/dev/null 2>&1 || true
+    HELM_BIN="$(find /tmp/helm-x -type f -name helm 2>/dev/null | head -1)"
+    if [ -n "${HELM_BIN:-}" ]; then cp -f "$HELM_BIN" "$BIN_DIR/helm" && chmod +x "$BIN_DIR/helm" && say "installed helm ($HELM_VER, CDN)"; fi
+    rm -rf /tmp/helm.tgz /tmp/helm-x
+  fi
+fi
 if [ "$OS" = "linux" ] || [ "$OS" = "darwin" ]; then
   if [ "$OS" = "linux" ]; then FEROX_OS="linux"; else FEROX_OS="macos"; fi
   if [ "$ARCH" = "amd64" ]; then FEROX_ARCH="x86_64"; else FEROX_ARCH="aarch64"; fi
@@ -231,6 +244,79 @@ if ! have docker && [ "$OS" = "linux" ]; then
   have docker || say "skip docker: static CLI download failed"
 fi
 
+# ---------- kubectl (official Kubernetes release binary) ----------
+if ! have kubectl; then
+  KVER="$(curl -fsSL -m 20 https://dl.k8s.io/release/stable.txt 2>/dev/null || echo v1.33.0)"
+  if curl -fsSL -m 240 "https://dl.k8s.io/release/${KVER}/bin/${OS}/${ARCH}/kubectl" -o "$BIN_DIR/kubectl" 2>/dev/null; then
+    chmod +x "$BIN_DIR/kubectl"
+    say "installed kubectl ($KVER)"
+  else
+    say "skip kubectl: download failed"
+  fi
+fi
+
+# ---------- gcloud (Google Cloud SDK, Linux x86_64) ----------
+if ! have gcloud && [ "$OS" = "linux" ] && [ "$ARCH" = "amd64" ]; then
+  if curl -fsSL --retry 3 -m 600 "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-linux-x86_64.tar.gz" -o /tmp/gcloud.tgz 2>/dev/null; then
+    rm -rf /opt/google-cloud-sdk
+    if tar -xzf /tmp/gcloud.tgz -C /opt >/dev/null 2>&1 && [ -x /opt/google-cloud-sdk/bin/gcloud ]; then
+      ln -sf /opt/google-cloud-sdk/bin/gcloud "$BIN_DIR/gcloud"
+      say "installed gcloud (Google Cloud SDK)"
+    else
+      say "skip gcloud: extraction failed"
+    fi
+    rm -f /tmp/gcloud.tgz
+  else
+    say "skip gcloud: download failed"
+  fi
+fi
+
+# ---------- assetfinder (built from source with a temporary Go toolchain) ----------
+if ! have assetfinder && [ "$OS" = "linux" ]; then
+  GOVER="$(curl -fsSL -m 20 'https://go.dev/VERSION?m=text' 2>/dev/null | head -1)"
+  if [ -n "${GOVER:-}" ] && curl -fsSL -m 300 "https://go.dev/dl/${GOVER}.linux-${ARCH}.tar.gz" -o /tmp/go.tgz 2>/dev/null; then
+    rm -rf /tmp/go && tar -xzf /tmp/go.tgz -C /tmp >/dev/null 2>&1 || true
+    if [ -x /tmp/go/bin/go ]; then
+      if GOBIN="$BIN_DIR" PATH="/tmp/go/bin:$PATH" GO111MODULE=on go install github.com/tomnomnom/assetfinder@latest >/dev/null 2>&1 && have assetfinder; then
+        say "installed assetfinder (go install)"
+      else
+        say "skip assetfinder: go install failed"
+      fi
+    else
+      say "skip assetfinder: Go toolchain download failed"
+    fi
+    rm -rf /tmp/go /tmp/go.tgz
+  else
+    say "skip assetfinder: Go toolchain unavailable"
+  fi
+fi
+
+# ---------- enum4linux (Perl script from source) ----------
+if ! have enum4linux && command -v perl >/dev/null 2>&1; then
+  ENUM_DIR="/opt/enum4linux"
+  if [ "$IS_ROOT" != "1" ]; then ENUM_DIR="$BIN_DIR/enum4linux-src"; fi
+  if git clone --depth 1 -q https://github.com/CiscoCXSecurity/enum4linux.git "$ENUM_DIR" >/dev/null 2>&1 && [ -f "$ENUM_DIR/enum4linux.pl" ]; then
+    printf '#!/bin/sh\nexec perl "%s/enum4linux.pl" "$@"\n' "$ENUM_DIR" > "$BIN_DIR/enum4linux"
+    chmod +x "$BIN_DIR/enum4linux"
+    say "installed enum4linux (git)"
+  else
+    say "skip enum4linux: clone failed"
+  fi
+fi
+
+# ---------- photon (OSINT crawler from source) ----------
+if [ "$IS_ROOT" = "1" ] && ! have photon; then
+  if git clone --depth 1 -q https://github.com/s0md3v/Photon.git /opt/photon >/dev/null 2>&1 && [ -f /opt/photon/photon.py ]; then
+    python3 -m pip install --no-cache-dir --break-system-packages -q requests urllib3 tld >/dev/null 2>&1 \
+      || python3 -m pip install --no-cache-dir -q requests urllib3 tld >/dev/null 2>&1 || true
+    printf '#!/bin/sh\nexec python3 /opt/photon/photon.py "$@"\n' > "$BIN_DIR/photon"
+    chmod +x "$BIN_DIR/photon"
+    say "installed photon (git)"
+  else
+    say "skip photon: clone failed"
+  fi
+fi
+
 # ---------- aderyn (upstream retired its release binaries; try known asset, else skip) ----------
 if [ "$OS" = "linux" ] && ! have aderyn; then
   for u in \
@@ -294,6 +380,7 @@ if [ "$IS_ROOT" = "1" ]; then
   pip_install cfn-lint cfn-lint
   pip_install scoutsuite scout
   pip_install crytic-compile crytic-compile
+  pip_install censys censys
 fi
 
 # ---------- nikto (Perl web scanner; not packaged in Debian 12) ----------
@@ -360,7 +447,7 @@ say "toolchain check:"
 for t in curl python3 openssl git node nmap whatweb nikto tcpdump tshark hydra john hashcat gobuster feroxbuster dirsearch wafw00f arjun \
   nuclei subfinder httpx katana dnsx naabu tlsx dalfox sqlmap ffuf amass testssl.sh jwt_tool \
   jadx apktool frida mobsf objection semgrep gitleaks trufflehog trivy grype syft checkov secretsdump.py smbclient ldapsearch \
-  slither forge docker prowler burpsuite aderyn; do
+  slither forge docker prowler burpsuite helm kubectl httprobe waybackurls assetfinder photon enum4linux censys gcloud aderyn; do
   if have "$t"; then echo "  ✔ $t"; else echo "  ✘ $t"; fi
 done
 say "BIN_DIR=$BIN_DIR"
