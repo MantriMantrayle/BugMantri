@@ -255,9 +255,13 @@ export function buildHeuristicPlan(text: string, files: PlanFile[] = [], targetU
   const titleLineRe = /^(program|title|name)\s*:/i;
   const avoid: string[] = [];
   const rules: string[] = [];
-  for (const line of lines) {
-    if (titleLineRe.test(line.trim())) continue;
-    const clauses = line
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (titleLineRe.test(line)) continue;
+    // Scope header lines (e.g. "In scope: api.example.com") are parsed into hosts, not rules.
+    if (/^(in|out)[\s-]?scope\s*:/i.test(line) && extractHosts(line).length > 0) continue;
+    const stripped = line.replace(/^(rules?|notes?|guidelines?|requirements?|focus(?: on)?|what to (?:perform|avoid|skip|test))\s*:\s*/i, '');
+    const clauses = stripped
       .split(/;\s*|(?<=[.!?])\s+/)
       .map((c) => cleanLine(c))
       .filter(Boolean);

@@ -30,27 +30,46 @@ export const nucleiModule: CheckModule = {
       ctx.log('info', 'Nuclei binary not found on this server — skipping optional template scan. Install with scripts/install-tools.sh on the host to enable it.');
       return;
     }
+    // Keep the scan bounded: high-value templates only, capped runtime and lowered CPU priority so the
+    // app server stays responsive on small instances (Render free has a fraction of a CPU).
     const args = [
       '-u',
       ctx.targetUrl,
       '-jsonl',
       '-silent',
       '-severity',
-      'critical,high,medium',
+      'critical,high',
+      '-tags',
+      'cve,exposure,exposures,misconfig,misconfiguration,panel,default-login,ssl,tls,takeover,headers',
+      '-etags',
+      'dos,fuzz,intrusive',
       '-timeout',
-      '8',
+      '5',
+      '-retries',
+      '1',
       '-rl',
-      '15',
+      '10',
+      '-c',
+      '10',
+      '-duc',
       '-no-color',
     ];
     ctx.log('cmd', `nuclei ${args.map((a) => (a.includes(' ') ? `'${a}'` : a)).join(' ')}`);
     // Prefer the bundled binary in ./bin when present (install-tools.sh target)
     const bundled = path.join(process.cwd(), 'bin', 'nuclei');
     const nucleiBin = fs.existsSync(bundled) ? bundled : 'nuclei';
-    const res = await execCmd(nucleiBin, args, { timeoutMs: 240_000, signal: ctx.signal });
+    const useNice = await hasTool('nice');
+    const res = useNice
+      ? await execCmd('nice', ['-n', '10', nucleiBin, ...args], { timeoutMs: 75_000, signal: ctx.signal })
+      : await execCmd(nucleiBin, args, { timeoutMs: 75_000, signal: ctx.signal });
     if (res.stderr) ctx.log('out', res.stderr.slice(0, 600));
     const lines = res.stdout.split('\n').filter(Boolean);
-    ctx.log('info', `Nuclei finished with ${lines.length} result line(s)`);
+    ctx.log(
+      'info',
+      res.timedOut
+        ? `Nuclei stopped at the 75s cap — keeping ${lines.length} partial result line(s)`
+        : `Nuclei finished with ${lines.length} result line(s)`
+    );
     let count = 0;
     for (const line of lines.slice(0, 40)) {
       let item: NucleiLine;
