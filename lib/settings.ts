@@ -35,7 +35,17 @@ function defaultsFor(isOwner: boolean): Settings {
   };
 }
 
-export const MAX_PROVIDERS = 8;
+export const MAX_PROVIDERS = 20;
+export const PROVIDER_TAGS = ['general', 'scope', 'recon', 'exploit', 'triage', 'report', 'hermes'] as const;
+
+export function normalizeProviderTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return ['general'];
+  const tags = raw
+    .map((t) => String(t || '').trim().toLowerCase())
+    .filter((t) => (PROVIDER_TAGS as readonly string[]).includes(t));
+  const unique = [...new Set(tags)];
+  return unique.length ? unique : ['general'];
+}
 
 export function normalizeProviders(raw: unknown): LlmProviderConfig[] {
   if (!Array.isArray(raw)) return [];
@@ -53,6 +63,7 @@ export function normalizeProviders(raw: unknown): LlmProviderConfig[] {
       apiKey,
       model,
       enabled: p.enabled !== false,
+      tags: normalizeProviderTags(p.tags),
     });
   }
   return out;

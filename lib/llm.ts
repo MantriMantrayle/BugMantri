@@ -22,6 +22,59 @@ interface Candidate {
   baseUrl: string;
   apiKey: string;
   model: string;
+  tags: string[];
+}
+
+interface PoolState {
+  inFlight: number;
+  cooldownUntil: number;
+  lastUsedAt: number;
+  uses: number;
+  ok: number;
+  failures: number;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __bmPoolState: Map<string, PoolState> | undefined;
+}
+
+function poolState(): Map<string, PoolState> {
+  if (!globalThis.__bmPoolState) globalThis.__bmPoolState = new Map();
+  return globalThis.__bmPoolState;
+}
+
+function poolKey(c: Candidate): string {
+  return `${c.baseUrl.replace(/\/+$/, '')}|${c.model}|${c.apiKey.slice(-8)}`;
+}
+
+function stateFor(c: Candidate): PoolState {
+  const map = poolState();
+  const key = poolKey(c);
+  let st = map.get(key);
+  if (!st) {
+    st = { inFlight: 0, cooldownUntil: 0, lastUsedAt: 0, uses: 0, ok: 0, failures: 0 };
+    map.set(key, st);
+    if (map.size > 200) map.clear();
+  }
+  return st;
+}
+
+function maskKey(k: string): string {
+  if (!k) return '';
+  if (k.length <= 8) return '••••';
+  return `${k.slice(0, 4)}…${k.slice(-4)}`;
+}
+
+function cooldownFor(error?: string): number {
+  const e = error || '';
+  if (/\b429\b/.test(e)) return 45_000;
+  if (/\b402\b/.test(e)) return 10 * 60_000;
+  if (/\b401\b|invalid api key|invalid_api_key|authentication|unauthorized/i.test(e)) return 5 * 60_000;
+  if (/\b403\b|model_access_denied|access denied/i.test(e)) return 5 * 60_000;
+  if (/ENOTFOUND|ECONNREFUSED|fetch failed|timed out|timeout|abort/i.test(e)) return 30_000;
+  if (/\b5\d\d\b/.test(e)) return 30_000;
+  return 15_000;
 }
 
 // Ordered model chain: the primary provider (Settings → AI model), then every saved fallback
@@ -31,19 +84,28 @@ export function buildCandidates(s: Settings, role?: string): Candidate[] {
   const override = role && s.models && typeof s.models[role] === 'string' ? s.models[role].trim() : '';
   const primaryModel = override || s.llm.model;
   if (s.llm.apiKey && s.llm.baseUrl && primaryModel) {
-    list.push({ id: 'primary', label: 'primary', baseUrl: s.llm.baseUrl, apiKey: s.llm.apiKey, model: primaryModel });
+    list.push({ id: 'primary', label: 'Primary provider', baseUrl: s.llm.baseUrl, apiKey: s.llm.apiKey, model: primaryModel, tags: ['general'] });
   }
   for (const p of (s.providers || []) as LlmProviderConfig[]) {
     if (p.enabled === false || !p.apiKey || !p.baseUrl || !p.model) continue;
-    list.push({ id: p.id, label: p.name || p.baseUrl, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model });
+    list.push({
+      id: p.id,
+      label: p.name || p.baseUrl,
+      baseUrl: p.baseUrl,
+      apiKey: p.apiKey,
+      model: p.model,
+      tags: p.tags && p.tags.length ? p.tags : ['general'],
+    });
   }
-  const seen = new Set<string>();
-  return list.filter((c) => {
+  // Deduplicate identical keys (same base URL + model + key tail) while keeping every tag the user assigned.
+  const byKey = new Map<string, Candidate>();
+  for (const c of list) {
     const key = `${c.baseUrl.replace(/\/+$/, '')}|${c.model}|${c.apiKey.slice(-8)}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const prev = byKey.get(key);
+    if (!prev) byKey.set(key, c);
+    else prev.tags = [...new Set([...(prev.tags || []), ...(c.tags || [])])];
+  }
+  return [...byKey.values()];
 }
 
 export async function llmConfigured(userId?: string): Promise<boolean> {
@@ -51,9 +113,78 @@ export async function llmConfigured(userId?: string): Promise<boolean> {
   return buildCandidates(s).length > 0;
 }
 
+export async function poolSize(userId?: string): Promise<number> {
+  const s = await getSettings(userId);
+  return buildCandidates(s).length;
+}
+
+// Order the key pool for one call: task-tagged keys first for that role, skip cooling keys when healthy ones
+// exist, then least-busy (parallel work spreads across different keys) and least-recently-used (rotation).
+export function orderedCandidates(s: Settings, role?: string): Candidate[] {
+  const list = buildCandidates(s, role);
+  const now = Date.now();
+  const roleTag = (role || '').toLowerCase();
+  const ranked = list.map((c, i) => {
+    const st = stateFor(c);
+    const tags = c.tags.length ? c.tags : ['general'];
+    const roleMatch = Boolean(roleTag && tags.includes(roleTag));
+    const cooling = st.cooldownUntil > now ? 1 : 0;
+    // Lower score = tried first:
+    //  - keys explicitly tagged for this task role get a head start, but a busy tagged key spills over to a free key
+    //  - cooling (failed/rate-limited) keys go to the back while healthy keys exist
+    //  - fewer in-flight calls preferred (parallel work spreads across keys), then least-recently-used (rotation)
+    const score = (roleMatch ? 0 : 1.2) + cooling * 4 + st.inFlight * 1.3;
+    return { c, i, score, cooling, inFlight: st.inFlight, lastUsedAt: st.lastUsedAt, roleMatch };
+  });
+  ranked.sort((a, b) => a.score - b.score || Number(b.roleMatch) - Number(a.roleMatch) || a.lastUsedAt - b.lastUsedAt || a.i - b.i);
+  return ranked.map((r) => r.c);
+}
+
+export async function poolStatus(userId?: string) {
+  const s = await getSettings(userId);
+  const now = Date.now();
+  return buildCandidates(s).map((c) => {
+    const st = stateFor(c);
+    return {
+      id: c.id,
+      label: c.label,
+      model: c.model,
+      baseUrl: c.baseUrl,
+      key: maskKey(c.apiKey),
+      tags: c.tags.length ? c.tags : ['general'],
+      inFlight: st.inFlight,
+      coolingForSec: Math.max(0, Math.ceil((st.cooldownUntil - now) / 1000)),
+      uses: st.uses,
+      ok: st.ok,
+      failures: st.failures,
+    };
+  });
+}
+
+// Test every configured key in parallel (Settings → “Test all keys”).
+export async function testPool(userId?: string) {
+  const s = await getSettings(userId);
+  const list = buildCandidates(s);
+  return Promise.all(
+    list.map(async (c) => {
+      const started = Date.now();
+      const r = await testCandidate({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
+      return {
+        id: c.id,
+        label: c.label,
+        model: c.model,
+        tags: c.tags.length ? c.tags : ['general'],
+        ok: r.ok,
+        ms: Date.now() - started,
+        error: r.error,
+      };
+    })
+  );
+}
+
 // Test one provider configuration directly (Settings → model chain “Test” buttons).
 export async function testCandidate(p: { baseUrl: string; apiKey: string; model: string }): Promise<LlmResult> {
-  const candidate: Candidate = { id: 'test', label: 'test', baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model };
+  const candidate: Candidate = { id: 'test', label: 'test', baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model, tags: ['general'] };
   const noop = async () => undefined;
   return attemptCandidate(
     candidate,
@@ -106,11 +237,30 @@ export async function llmChat(
     return { ok: false, content: '', error: 'No LLM API key configured', ms: 0, model: s.llm.model || 'none' };
   }
 
-  let last: LlmResult = { ok: false, content: '', error: 'No provider answered', ms: 0, model: candidates[0].model };
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i];
-    const r = await attemptCandidate(c, purpose, messages, opts, log, i === 0 ? 0 : 2500);
-    if (r.ok) return r;
+  const ordered = orderedCandidates(s, opts.role);
+  const effectiveOpts =
+    ordered.length > 1 && opts.timeoutMs && opts.timeoutMs > 40_000 ? { ...opts, timeoutMs: 40_000 } : opts;
+  let last: LlmResult = { ok: false, content: '', error: 'No provider answered', ms: 0, model: ordered[0].model };
+  for (let i = 0; i < ordered.length; i++) {
+    const c = ordered[i];
+    const st = stateFor(c);
+    st.inFlight += 1;
+    st.uses += 1;
+    st.lastUsedAt = Date.now();
+    let r: LlmResult;
+    try {
+      // With several keys in the pool, do not wait to retry a rate-limited key — rotate to the next one immediately.
+      r = await attemptCandidate(c, purpose, messages, effectiveOpts, log, ordered.length > 1 ? -1 : 3000);
+    } finally {
+      st.inFlight = Math.max(0, st.inFlight - 1);
+    }
+    if (r.ok) {
+      st.ok += 1;
+      st.cooldownUntil = 0;
+      return r;
+    }
+    st.failures += 1;
+    st.cooldownUntil = Date.now() + cooldownFor(r.error);
     last = r;
   }
   return last;
@@ -154,8 +304,8 @@ async function attemptCandidate(
     let res = await fetchChat();
     let text = await res.text();
     // Rate limits / transient overload: wait briefly and retry once on the same provider
-    if (res.status === 429 || res.status === 503) {
-      await new Promise((r) => setTimeout(r, retryDelayMs || 3000));
+    if ((res.status === 429 || res.status === 503) && retryDelayMs >= 0) {
+      await new Promise((r) => setTimeout(r, Math.max(3000, retryDelayMs)));
       res = await fetchChat();
       text = await res.text();
     }

@@ -3,7 +3,7 @@ import * as store from '@/lib/store';
 import { guard } from '@/lib/api';
 import { isAdmin } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
-import { buildCandidates } from '@/lib/llm';
+import { buildCandidates, poolStatus } from '@/lib/llm';
 import { AGENT_ROSTER } from '@/lib/agents';
 import { PROVIDERS } from '@/lib/providers';
 import type { FindingFeedback, InferenceLog } from '@/lib/types';
@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
             baseUrl: settings.llm.baseUrl,
             model: settings.llm.model,
             key: maskKey(settings.llm.apiKey),
+            tags: ['general'],
           },
         ]
       : []),
@@ -44,10 +45,12 @@ export async function GET(req: NextRequest) {
         baseUrl: p.baseUrl,
         model: p.model,
         key: maskKey(p.apiKey),
+        tags: p.tags && p.tags.length ? p.tags : ['general'],
       })),
   ];
 
   const admin = isAdmin(g.user);
+  const pool = await poolStatus(g.user.id);
   const [allFeedback, allInference] = await Promise.all([
     store.all<FindingFeedback>('feedback'),
     store.all<InferenceLog>('inference'),
@@ -80,6 +83,7 @@ export async function GET(req: NextRequest) {
   return Response.json({
     configured: candidates.length > 0,
     chain: models,
+    pool,
     models: settings.models || {},
     providers: PROVIDERS,
     agents: AGENT_ROSTER,

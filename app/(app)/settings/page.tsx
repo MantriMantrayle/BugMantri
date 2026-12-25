@@ -15,7 +15,10 @@ interface ProviderRow {
   apiKey: string;
   model: string;
   enabled?: boolean;
+  tags?: string[];
 }
+
+const PROVIDER_TAG_OPTIONS = ['general', 'scope', 'recon', 'exploit', 'triage', 'report', 'hermes'];
 
 interface SettingsShape {
   llm: { baseUrl: string; apiKey: string; model: string };
@@ -56,6 +59,9 @@ export default function SettingsPage() {
   const [captchaTesting, setCaptchaTesting] = useState(false);
   const [captchaResult, setCaptchaResult] = useState<CaptchaTestResult | null>(null);
   const [provTests, setProvTests] = useState<Record<string, { state: 'busy' | 'ok' | 'fail'; msg: string }>>({});
+  const [poolTesting, setPoolTesting] = useState(false);
+  const [poolResults, setPoolResults] = useState<{ id: string; label: string; model: string; tags: string[]; ok: boolean; ms: number; error?: string }[] | null>(null);
+  const [poolMsg, setPoolMsg] = useState('');
 
   useEffect(() => {
     fetch('/api/settings')
@@ -130,15 +136,15 @@ export default function SettingsPage() {
   const addProvider = () => {
     if (!s) return;
     const list = s.providers || [];
-    if (list.length >= 8) {
-      flash('Up to 8 fallback providers');
+    if (list.length >= 20) {
+      flash('Up to 20 API keys in the pool');
       return;
     }
     setS({
       ...s,
       providers: [
         ...list,
-        { id: `prov-${Date.now()}`, name: '', baseUrl: '', apiKey: '', model: '', enabled: true },
+        { id: `prov-${Date.now()}`, name: '', baseUrl: '', apiKey: '', model: '', enabled: true, tags: ['general'] },
       ],
     });
   };
@@ -153,6 +159,36 @@ export default function SettingsPage() {
   const removeProvider = (idx: number) => {
     if (!s) return;
     setS({ ...s, providers: (s.providers || []).filter((_, i) => i !== idx) });
+  };
+
+  const toggleProviderTag = (idx: number, tag: string) => {
+    if (!s) return;
+    const list = [...(s.providers || [])];
+    const cur = new Set(list[idx]?.tags && list[idx].tags!.length ? list[idx].tags! : ['general']);
+    if (cur.has(tag)) cur.delete(tag);
+    else cur.add(tag);
+    if (cur.size === 0) cur.add('general');
+    list[idx] = { ...list[idx], tags: [...cur] };
+    setS({ ...s, providers: list });
+  };
+
+  const testAllKeys = async () => {
+    setPoolTesting(true);
+    setPoolResults(null);
+    setPoolMsg('');
+    try {
+      await save();
+      const res = await fetch('/api/settings/test-pool', { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Pool test failed');
+      setPoolResults(d.results || []);
+      const okCount = (d.results || []).filter((r: { ok: boolean }) => r.ok).length;
+      setPoolMsg(`${okCount} of ${(d.results || []).length} key(s) responded correctly.`);
+    } catch (e) {
+      setPoolMsg(e instanceof Error ? e.message : 'Pool test failed');
+    } finally {
+      setPoolTesting(false);
+    }
   };
 
   const testProvider = async (idx: number) => {
@@ -281,8 +317,11 @@ export default function SettingsPage() {
     );
   }
 
-  const requiredTools = ['curl', 'openssl', 'python3'];
-  const optionalTools = ['nuclei', 'subfinder', 'httpx', 'katana', 'nmap', 'dalfox', 'sqlmap', 'git'];
+  const requiredTools = ['curl', 'openssl', 'python3', 'git', 'node'];
+  const optionalTools = [
+    'nuclei', 'subfinder', 'httpx', 'katana', 'dnsx', 'naabu', 'nmap', 'dalfox', 'sqlmap', 'ffuf', 'amass',
+    'jadx', 'apktool', 'frida', 'mobsf', 'semgrep', 'gitleaks', 'trivy', 'slither', 'forge', 'docker', 'prowler', 'burpsuite', 'aderyn',
+  ];
 
   return (
     <>
@@ -380,10 +419,12 @@ export default function SettingsPage() {
             <div className="row" style={{ gap: 8 }}>
               <Brain size={16} color="#9ec1ff" />
               <div>
-                <div className="card-title">Model chain — fallback providers (multi-model, no single-vendor lock-in)</div>
+                <div className="card-title">API key pool — many keys, parallel workers (multi-model, no single-vendor lock-in)</div>
                 <div className="card-sub">
-                  Every agent tries the primary provider first, then these fallbacks in order. Rate limits, auth errors, timeouts or model-access failures roll
-                  over automatically to the next provider — so one free DeepSeek key is never a single point of failure.
+                  Enter as many API keys as you have (up to 20 — Gemini, DeepSeek, TokenRouter, FreeModel, Groq, OpenRouter…). Every key joins a worker pool:
+                  concurrent tasks are spread across different keys (least-busy first, then rotation), keys tagged for a task (e.g. Gemini → exploit, DeepSeek →
+                  triage/report) are preferred for that task, and if a key fails or is rate-limited the work continues on the next key automatically while the
+                  failed key cools down. This makes triage, the exploit agent, Hermes and report writing faster and resilient.
                 </div>
               </div>
             </div>
@@ -391,8 +432,8 @@ export default function SettingsPage() {
           <div className="card-body col" style={{ gap: 12 }}>
             {(s.providers || []).length === 0 && (
               <div className="faint small">
-                No fallback providers yet. Add a second provider (e.g. Groq, Gemini, OpenRouter free, Cerebras or your own Ollama) so agents keep working when
-                the primary is rate-limited.
+                Only the primary provider above is configured. Add more keys below to turn on parallel multi-key work (for example a Gemini key tagged “exploit”
+                next to a DeepSeek key tagged “triage” and a TokenRouter key tagged “report”).
               </div>
             )}
             {(s.providers || []).map((p, idx) => {
@@ -400,7 +441,13 @@ export default function SettingsPage() {
               return (
                 <div key={p.id} style={{ border: '1px solid var(--border, rgba(255,255,255,0.1))', borderRadius: 10, padding: 12 }} className="col">
                   <div className="row-between" style={{ gap: 8, marginBottom: 8 }}>
-                    <span className="badge badge-purple">fallback {idx + 1}</span>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      <span className="badge badge-purple">pool key {idx + 1}</span>
+                      <label className="checkbox-row small">
+                        <input type="checkbox" checked={p.enabled !== false} onChange={(e) => updateProvider(idx, { enabled: e.target.checked })} />
+                        enabled
+                      </label>
+                    </div>
                     <div className="row" style={{ gap: 6 }}>
                       <button type="button" className="btn btn-sm" onClick={() => testProvider(idx)} disabled={provTests[p.id]?.state === 'busy'}>
                         {provTests[p.id]?.state === 'busy' ? <Loader2 size={12} className="spin" /> : <PlugZap size={12} />} Test
@@ -408,6 +455,12 @@ export default function SettingsPage() {
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => removeProvider(idx)}>
                         Remove
                       </button>
+                    </div>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label className="label">Label (optional)</label>
+                      <input className="input" value={p.name || ''} onChange={(e) => updateProvider(idx, { name: e.target.value })} placeholder="e.g. Gemini — exploit key" maxLength={60} />
                     </div>
                   </div>
                   <div className="form-grid">
@@ -453,6 +506,25 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+                  <div style={{ marginTop: 10 }}>
+                    <div className="label" style={{ marginBottom: 4 }}>Preferred for tasks (tags)</div>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      {PROVIDER_TAG_OPTIONS.map((tag) => {
+                        const active = (p.tags && p.tags.length ? p.tags : ['general']).includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            className={`btn btn-sm ${active ? 'btn-primary' : ''}`}
+                            onClick={() => toggleProviderTag(idx, tag)}
+                            title="Tagged keys are preferred for this task when available"
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   {provTests[p.id] && (
                     <div
                       className="small"
@@ -467,11 +539,30 @@ export default function SettingsPage() {
                 </div>
               );
             })}
-            <div>
+            <div className="row wrap" style={{ gap: 8 }}>
               <button type="button" className="btn" onClick={addProvider}>
-                + Add fallback provider
+                + Add API key
               </button>
+              <button type="button" className="btn" onClick={testAllKeys} disabled={poolTesting}>
+                {poolTesting ? <Loader2 size={13} className="spin" /> : <PlugZap size={13} />} Test all keys (parallel)
+              </button>
+              {poolMsg && <span className="small faint">{poolMsg}</span>}
             </div>
+            {poolResults && (
+              <div className="evidence-block">
+                <div className="evidence-label" style={{ textTransform: 'none', letterSpacing: 0 }}>
+                  Key pool test ({poolResults.filter((r) => r.ok).length}/{poolResults.length} working)
+                </div>
+                <div className="evidence-pre">
+                  {poolResults
+                    .map(
+                      (r) =>
+                        `${r.ok ? '✔' : '✘'} ${r.label || r.id} · ${r.model} · [${r.tags.join(', ')}]${r.ok ? ` → responded in ${r.ms}ms` : ` — ${(r.error || 'failed').slice(0, 160)}`}`
+                    )
+                    .join('\n')}
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="label" style={{ marginBottom: 6 }}>Per-agent model overrides (optional)</div>
@@ -785,14 +876,18 @@ export default function SettingsPage() {
               )}
             </div>
             <Notice>
-              Optional tools are skipped gracefully when missing. On a Linux host (Render / VM) run{' '}
-              <span className="mono">scripts/install-tools.sh</span> to download nuclei + subfinder automatically.
+              The Docker image installs the full security toolkit automatically (<span className="mono">scripts/install-tools.sh</span>): nuclei, httpx, katana,
+              subfinder, naabu, dnsx, nmap, dalfox, sqlmap, ffuf, amass, jadx, apktool, frida, mobsf, semgrep, gitleaks, trivy, slither, forge, docker CLI,
+              prowler and a burpsuite launcher. Optional tools are skipped gracefully when missing. Note: <strong>aderyn</strong> has been retired upstream (no
+              official Linux binaries are published any more); <strong>burpsuite</strong> is a desktop GUI whose jar downloads on first use.
             </Notice>
           </div>
         </div>
 
         <div className="small faint">
-          Looking for usage logs? See <Link href="/inference" className="link">Inference</Link>. Want a quick reference of everything? See{' '}
+          Looking for usage logs? See <Link href="/inference" className="link">Inference</Link>. Agent roster, key-pool usage and learning stats:{' '}
+          <Link href="/agents" className="link">AI &amp; Agents</Link>. Curated tools, labs and guides:{' '}
+          <Link href="/resources" className="link">Resources &amp; Labs</Link>. Quick reference:{' '}
           <Link href="/arsenal" className="link">Arsenal &amp; Knowledge</Link>.
         </div>
       </div>

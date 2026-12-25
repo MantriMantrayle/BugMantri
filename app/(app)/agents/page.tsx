@@ -17,7 +17,8 @@ interface AgentSpec {
 
 interface AgentsData {
   configured: boolean;
-  chain: { id: string; kind: 'primary' | 'fallback'; label: string; baseUrl: string; model: string; key: string }[];
+  chain: { id: string; kind: 'primary' | 'fallback'; label: string; baseUrl: string; model: string; key: string; tags?: string[] }[];
+  pool?: { id: string; label: string; model: string; key: string; tags: string[]; inFlight: number; coolingForSec: number; uses: number; ok: number; failures: number }[];
   models: Record<string, string>;
   agents: AgentSpec[];
   learning: {
@@ -117,8 +118,8 @@ export default function AgentsPage() {
             <div>
               <div className="card-title">Model routing &amp; fallback chain</div>
               <div className="card-sub">
-                Every agent tries providers in this order: the primary provider first, then each fallback. A failed call (rate limit, auth error, timeout, model
-                access) automatically rolls over to the next provider. You are never tied to one vendor or model.
+                All configured keys form a worker pool. Concurrent tasks are spread across keys (least-busy first, then rotation), keys tagged for a task are
+                preferred for it, and failed / rate-limited keys cool down while work rolls over to the next key. You are never tied to one vendor or model.
               </div>
             </div>
           </div>
@@ -135,6 +136,22 @@ export default function AgentsPage() {
                     </div>
                     <div className="faint small mono" style={{ wordBreak: 'break-all', marginTop: 4 }}>
                       {c.model} · {c.baseUrl} · key {c.key}
+                    </div>
+                    <div className="row wrap" style={{ gap: 4, marginTop: 6 }}>
+                      {(c.tags && c.tags.length ? c.tags : ['general']).map((t) => (
+                        <span key={t} className="badge badge-purple">
+                          {t}
+                        </span>
+                      ))}
+                      {(() => {
+                        const p = (data.pool || []).find((x) => x.id === c.id);
+                        if (!p) return null;
+                        return (
+                          <span className="faint small">
+                            {p.uses} call(s) · {p.ok} ok · {p.failures} failed{p.coolingForSec > 0 ? ` · cooling ${p.coolingForSec}s` : ''}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>

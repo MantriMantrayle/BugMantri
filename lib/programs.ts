@@ -49,6 +49,9 @@ interface SourceState {
   at: string;
   count: number;
   baseline: boolean;
+  ok?: boolean;
+  error?: string;
+  lastAttemptAt?: string;
 }
 
 interface SyncState {
@@ -114,6 +117,10 @@ async function mergePrograms(
   const allPrograms = await store.all<Program>('programs');
   const others = allPrograms.filter((p) => p.source !== source);
   const mine = new Map(allPrograms.filter((p) => p.source === source).map((p) => [p.id, p]));
+  // Deduplicate by id (sources sometimes list the same handle twice) — later entry wins.
+  const uniqueIncoming = new Map<string, Program>();
+  for (const p of incoming) uniqueIncoming.set(p.id, p);
+  incoming = [...uniqueIncoming.values()];
   const isBaseline = !state.sources[source]?.baseline;
   const now = nowIso();
   const newEvents: ProgramEvent[] = [];
@@ -187,7 +194,7 @@ async function mergePrograms(
   }
 
   await store.replaceAll('programs', [...others, ...next]);
-  state.sources[source] = { at: now, count: incoming.length, baseline: true };
+  state.sources[source] = { at: now, count: incoming.length, baseline: true, ok: true, lastAttemptAt: now, error: undefined };
   return {
     result: { source, ok: true, count: incoming.length, added, removed, updated, baseline: isBaseline },
     newEvents,
@@ -359,7 +366,7 @@ async function syncBugbountyFyi(state: SyncState): Promise<{ result: SyncResult;
     }
   }
   if (created > 0) await store.replaceAll('programs', [...byId.values()]);
-  state.sources['bugbounty.fyi'] = { at: now, count: changes.length, baseline: true };
+  state.sources['bugbounty.fyi'] = { at: now, count: changes.length, baseline: true, ok: true, lastAttemptAt: now };
 
   const eventsWithNew = events.filter((e) => e.type === 'added' || e.type === 'scope_added').length;
   const eventsRemoved = events.filter((e) => e.type === 'removed' || e.type === 'scope_removed').length;
@@ -415,6 +422,7 @@ async function syncBountyTargets(state: SyncState): Promise<{ result: SyncResult
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/bugcrowd_data.json', 'bugcrowd'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/intigriti_data.json', 'intigriti'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/yeswehack_data.json', 'yeswehack'],
+    ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/federacy_data.json', 'federacy'],
     ['https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/main/data/hackerone_data.json', 'hackerone'],
   ];
   let platformsOk = 0;
@@ -613,16 +621,17 @@ export async function syncAllPrograms(): Promise<{ results: SyncResult[]; lastSy
         results.push(result);
         if (a.id === 'bountyindex' && result.ok) bountyIndexOk = true;
       } catch (err) {
-        results.push({
-          source: a.id,
+        const message = err instanceof Error ? err.message.slice(0, 200) : String(err);
+        const prev = state.sources[a.id];
+        state.sources[a.id] = {
+          at: prev?.at || nowIso(),
+          count: prev?.count || 0,
+          baseline: prev?.baseline || false,
           ok: false,
-          count: 0,
-          added: 0,
-          removed: 0,
-          updated: 0,
-          error: err instanceof Error ? err.message.slice(0, 200) : String(err),
-          ms: Date.now() - started,
-        });
+          error: message,
+          lastAttemptAt: nowIso(),
+        };
+        results.push({ source: a.id, ok: false, count: 0, added: 0, removed: 0, updated: 0, error: message, ms: Date.now() - started });
       }
     }
     // bountyindex.in rejects some datacenter IPs (403) — fall back to the raw bounty-targets-data repo
@@ -633,24 +642,27 @@ export async function syncAllPrograms(): Promise<{ results: SyncResult[]; lastSy
         await appendEvents(events);
         results.push(result);
       } catch (err) {
-        results.push({
-          source: 'bounty-targets',
+        const message = err instanceof Error ? err.message.slice(0, 200) : String(err);
+        const prev = state.sources['bounty-targets'];
+        state.sources['bounty-targets'] = {
+          at: prev?.at || nowIso(),
+          count: prev?.count || 0,
+          baseline: prev?.baseline || false,
           ok: false,
-          count: 0,
-          added: 0,
-          removed: 0,
-          updated: 0,
-          error: err instanceof Error ? err.message.slice(0, 200) : String(err),
-          ms: Date.now() - started,
-        });
+          error: message,
+          lastAttemptAt: nowIso(),
+        };
+        results.push({ source: 'bounty-targets', ok: false, count: 0, added: 0, removed: 0, updated: 0, error: message, ms: Date.now() - started });
       }
     }
     // watched self-hosted domains
     const watchesStarted = Date.now();
     try {
       const w = await syncAllWatches();
+      state.sources['securitytxt'] = { at: nowIso(), count: w.count, baseline: true, ok: true, lastAttemptAt: nowIso(), error: undefined };
       results.push({ source: 'securitytxt', ok: true, count: w.count, added: w.events.filter((e) => e.type === 'added').length, removed: 0, updated: w.events.filter((e) => e.type === 'updated').length, ms: Date.now() - watchesStarted });
     } catch (err) {
+      state.sources['securitytxt'] = { at: nowIso(), count: 0, baseline: true, ok: false, error: String(err).slice(0, 200), lastAttemptAt: nowIso() };
       results.push({ source: 'securitytxt', ok: false, count: 0, added: 0, removed: 0, updated: 0, error: String(err).slice(0, 200), ms: Date.now() - watchesStarted });
     }
     state.lastSyncAt = nowIso();

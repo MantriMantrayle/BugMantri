@@ -13,7 +13,7 @@ import { MODULES, DEFAULT_MODULE_FLAGS } from './checks';
 import { correlateFindings } from './correlate';
 import { runExploitAgent } from './agent';
 import { checkDuplicate } from './duplicate';
-import { llmConfigured, summarizeAuditAI, triageFindingAI } from '../llm';
+import { llmConfigured, poolSize, summarizeAuditAI, triageFindingAI } from '../llm';
 import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
 import { getWallet, saveWallet } from '../wallet';
@@ -355,41 +355,52 @@ export class Runner {
         }
       }
 
-      // 5. AI validation and triage (optional, needs an OpenAI-compatible key)
+      // 5. AI validation and triage (optional). With a key pool, findings are triaged in parallel and
+      //    each concurrent call is spread across a different key (task tags respected, failures rotated).
       if (!aborted()) {
-        const configured = await llmConfigured();
+        const configured = await llmConfigured(auditInput.userId);
         if (configured) {
           await patchAudit({ phase: 'AI validation', progress: 95 });
-          log('ai', '▶ AI triage — verifying findings with the configured model');
+          const poolCount = await poolSize(auditInput.userId);
+          log('ai', `▶ AI triage — verifying findings with ${poolCount > 1 ? `${poolCount}-key pool (parallel)` : 'the configured model'}`);
           const aiTargets = findings
             .filter((f) => !['chain', 'recon'].includes(f.category) && f.severity !== 'info')
             .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])
-            .slice(0, 4);
+            .slice(0, 8);
+          const parallel = Math.max(1, Math.min(4, poolCount, aiTargets.length || 1));
+          if (poolCount > 1) log('info', `Key pool active: ${poolCount} keys — up to ${parallel} finding(s) triaged in parallel`);
           let aiFailures = 0;
-          for (const f of aiTargets) {
-            if (aborted()) break;
-            const r = await triageFindingAI(f, auditInput);
-            if (r) {
-              f.ai = {
-                verdict: r.verdict,
-                severitySuggestion: r.severitySuggestion,
-                summary: r.summary,
-                remediation: r.remediation,
-                triagedAt: nowIso(),
-                model: r.model,
-              };
-              await store.update<Finding>('findings', f.id, { ai: f.ai });
-              bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
-              log('ai', `AI verdict for "${f.title}": ${r.verdict} → ${r.severitySuggestion}`);
-              aiFailures = 0;
-            } else {
-              aiFailures++;
-              if (aiFailures >= 2) {
-                log('error', `AI calls are failing — check the API key, base URL and model in Settings (see Inference page for the exact error).`);
-                break;
+          let triaged = 0;
+          for (let i = 0; i < aiTargets.length && !aborted(); i += parallel) {
+            const batch = aiTargets.slice(i, i + parallel);
+            const results = await Promise.all(batch.map((f) => triageFindingAI(f, auditInput).catch(() => null)));
+            for (let j = 0; j < batch.length; j++) {
+              const f = batch[j];
+              const r = results[j];
+              if (r) {
+                f.ai = {
+                  verdict: r.verdict,
+                  severitySuggestion: r.severitySuggestion,
+                  summary: r.summary,
+                  remediation: r.remediation,
+                  triagedAt: nowIso(),
+                  model: r.model,
+                };
+                await store.update<Finding>('findings', f.id, { ai: f.ai });
+                bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
+                log('ai', `AI verdict for "${f.title}" (${r.model}): ${r.verdict} → ${r.severitySuggestion}`);
+                aiFailures = 0;
+                triaged++;
+              } else {
+                aiFailures++;
               }
             }
+            if (aiFailures >= 2) {
+              log('error', 'AI calls are failing on every configured key — check keys, base URLs and models in Settings (see Inference for the exact errors).');
+              break;
+            }
           }
+          if (triaged > 0) log('ai', `AI triage finished: ${triaged}/${aiTargets.length} finding(s) verified`);
           if (aiFailures < 2) {
             const sum = await summarizeAuditAI(auditInput, findings);
             if (sum) {
@@ -399,7 +410,7 @@ export class Runner {
             }
           }
         } else {
-          log('info', 'LLM not configured — skipping AI triage. Add a DeepSeek/OpenRouter-compatible key in Settings.');
+          log('info', 'LLM not configured — skipping AI triage. Add a provider key in Settings.');
         }
       }
 

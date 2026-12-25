@@ -199,6 +199,8 @@ export interface LlmProviderConfig {
   apiKey: string;
   model: string;
   enabled?: boolean;
+  /** Task skills this key should be preferred for: general, scope, recon, exploit, triage, report, hermes. */
+  tags?: string[];
 }
 
 export interface Settings {

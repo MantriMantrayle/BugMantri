@@ -50,7 +50,7 @@ interface Overview {
   platformCounts: Record<string, number>;
   lastSyncAt: string | null;
   sources: { id: string; name: string; note: string }[];
-  syncState: Record<string, { at: string; count: number; baseline: boolean }>;
+  syncState: Record<string, { at: string; count: number; baseline: boolean; ok?: boolean; error?: string; lastAttemptAt?: string }>;
   programs: ProgramRow[];
   programsTotal: number;
   events: EventRow[];
@@ -238,12 +238,24 @@ export default function ProgramsPage() {
         <div className="card">
           <div className="card-body col" style={{ gap: 10 }}>
             <div className="row wrap" style={{ gap: 8 }}>
-              {data?.sources.map((s) => (
-                <span key={s.id} className={`badge ${data.syncState[s.id] ? 'badge-ok' : ''}`} title={s.note}>
-                  {s.name}
-                  {data.syncState[s.id] ? ` · ${data.syncState[s.id].count} · ${timeAgo(data.syncState[s.id].at)}` : ' · not synced yet'}
-                </span>
-              ))}
+              {data?.sources.map((s) => {
+                const st = data.syncState[s.id];
+                const failed = st && st.ok === false;
+                return (
+                  <span
+                    key={s.id}
+                    className={`badge ${st ? (failed ? 'badge-warn' : 'badge-ok') : ''}`}
+                    title={st?.error ? `${s.note}\nLast error: ${st.error}` : s.note}
+                  >
+                    {s.name}
+                    {st
+                      ? failed
+                        ? ` · error: ${(st.error || 'failed').slice(0, 40)} (${timeAgo(st.lastAttemptAt || st.at)})`
+                        : ` · ${st.count} · ${timeAgo(st.at)}`
+                      : ' · not synced yet'}
+                  </span>
+                );
+              })}
             </div>
             <div className="row wrap" style={{ gap: 10 }}>
               <div className="row grow" style={{ position: 'relative', minWidth: 240 }}>

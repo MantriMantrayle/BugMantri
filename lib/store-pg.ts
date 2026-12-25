@@ -151,11 +151,15 @@ export async function replaceAll<T>(name: string, items: T[]): Promise<void> {
   try {
     await client.query('BEGIN');
     await client.query('DELETE FROM docs WHERE collection = $1', [name]);
-    const ids = items.map((it, i) => {
-      const id = it && typeof it === 'object' ? (it as { id?: unknown }).id : undefined;
-      return typeof id === 'string' && id ? id : `idx:${i}`;
+    // Deduplicate by id — a single INSERT .. ON CONFLICT cannot touch the same row twice.
+    const byId = new Map<string, string>();
+    items.forEach((it, i) => {
+      const rawId = it && typeof it === 'object' ? (it as { id?: unknown }).id : undefined;
+      const id = typeof rawId === 'string' && rawId ? rawId : `idx:${i}`;
+      byId.set(id, JSON.stringify(it === undefined ? null : it));
     });
-    const datas = items.map((it) => JSON.stringify(it === undefined ? null : it));
+    const ids = [...byId.keys()];
+    const datas = [...byId.values()];
     const CHUNK = 500;
     for (let i = 0; i < ids.length; i += CHUNK) {
       await client.query(
