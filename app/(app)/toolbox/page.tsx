@@ -47,7 +47,7 @@ export default function ToolboxPage() {
     const query = q.trim().toLowerCase();
     return data.catalog.filter((t) => {
       if (category !== 'all' && t.category !== category) return false;
-      if (onlyMissing && (t.installed || !t.bin)) return false;
+      if (onlyMissing && (t.installed || !t.bin || t.install === 'manual' || t.install === 'desktop')) return false;
       if (!query) return true;
       return (
         t.name.toLowerCase().includes(query) ||
@@ -175,12 +175,12 @@ export default function ToolboxPage() {
                                 <span className="badge badge-ok">
                                   <CheckCircle2 size={10} /> installed
                                 </span>
-                              ) : t.bin ? (
+                              ) : t.install === 'manual' || t.install === 'desktop' || !t.bin ? (
+                                <span className="badge">{INSTALL_LABEL[t.install] || 'external'}</span>
+                              ) : (
                                 <span className="badge">
                                   <Circle size={10} /> not installed
                                 </span>
-                              ) : (
-                                <span className="badge">{INSTALL_LABEL[t.install] || 'external'}</span>
                               )}
                             </div>
                             <div className="tool-desc">{t.description}</div>

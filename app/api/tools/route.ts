@@ -46,7 +46,9 @@ export async function GET(req: NextRequest) {
     ...t,
     installed: t.bin ? Boolean(report[t.bin]) : false,
   }));
-  const serverTools = catalog.filter((t) => t.bin);
+  // Server-toolchain tools are those the Docker installer provides (core/apt/pip/github).
+  // Manual/external tools and desktop apps are catalogued but never counted as missing.
+  const serverTools = catalog.filter((t) => t.bin && t.install !== 'manual' && t.install !== 'desktop');
   const installed = serverTools.filter((t) => t.installed);
   return Response.json({
     tools: report,

@@ -41,11 +41,11 @@ if [ "$IS_ROOT" = "1" ] && command -v apt-get >/dev/null 2>&1; then
   # Commonly usable security packages. Each installs on its own so one unavailable package never blocks the rest.
   for pkg in sqlmap ffuf apktool \
     masscan whatweb nikto tcpdump tshark arping hping3 dnsutils whois ldap-utils \
-    smbclient enum4linux netcat-openbsd ncat socat proxychains4 ngrep tcpflow iftop iperf3 mtr-tiny traceroute p0f \
-    dsniff ettercap-text-only gobuster dirb wpscan sslscan hydra john hashcat medusa ncrack crunch ophcrack-cli \
-    aircrack-ng kismet bettercap reaver macchanger iw hcxdumptool hcxtools bluez \
-    yara binwalk foremost sleuthkit testdisk steghide libimage-exiftool-perl radare2 gdb strace ltrace binutils file \
-    lynis chkrootkit rkhunter clamav jq sqlite3 adb aapt apksigner zipalign httpie awscli dnsrecon dnsenum fierce xsser \
+    smbclient netcat-openbsd ncat socat proxychains4 ngrep tcpflow iftop iperf3 mtr-tiny traceroute p0f wget openvpn wireguard-tools nload \
+    dsniff ettercap-text-only gobuster dirb sslscan hydra john hashcat medusa ncrack crunch ophcrack-cli \
+    aircrack-ng bettercap reaver macchanger iw hcxdumptool hcxtools bluez \
+    yara binwalk foremost sleuthkit testdisk steghide libimage-exiftool-perl gdb strace ltrace binutils file \
+    lynis chkrootkit rkhunter clamav jq sqlite3 adb aapt apksigner zipalign httpie awscli dnsrecon dnsenum fierce \
     perl libxml-writer-perl libjson-perl; do
     apt-get install -y -qq --no-install-recommends "$pkg" >/dev/null 2>&1 || true
   done
@@ -266,6 +266,8 @@ if [ "$IS_ROOT" = "1" ]; then
   pip_install prowler prowler
   pip_install mobsf mobsf
   pip_install wafw00f wafw00f
+  pip_install sherlock-project sherlock
+  pip_install holehe holehe
   pip_install dirsearch dirsearch
   pip_install wfuzz wfuzz
   pip_install arjun arjun
