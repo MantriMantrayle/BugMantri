@@ -343,6 +343,9 @@ export default function LandingPage() {
         </div>
         <div className="row" style={{ gap: 18 }}>
           <Link href="/login">Log in</Link>
+          <a href="/BugMantri-Manual.pdf" target="_blank" rel="noreferrer">
+            Manual (PDF)
+          </a>
           <a href="#capabilities">What it tests</a>
           <a href="#pricing">Pricing</a>
         </div>

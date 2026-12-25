@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, Search, BookOpen, Sparkles } from 'lucide-react';
+import { ExternalLink, Search, BookOpen, Sparkles, FileText } from 'lucide-react';
 import { RESOURCES, RESOURCE_CATEGORIES } from '@/lib/resources';
 
 export default function ResourcesPage() {
@@ -35,6 +35,9 @@ export default function ResourcesPage() {
           </div>
         </div>
         <div className="page-actions">
+          <a href="/BugMantri-Manual.pdf" target="_blank" rel="noreferrer" className="btn">
+            <FileText size={13} /> Platform manual (PDF)
+          </a>
           <Link href="/arsenal" className="btn">
             <BookOpen size={13} /> Knowledge base
           </Link>
