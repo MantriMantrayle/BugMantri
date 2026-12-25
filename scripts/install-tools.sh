@@ -37,6 +37,18 @@ install_tool() {
   ' "$name" "$OS" "$ARCH" 2>/dev/null || true)"
 
   if [ -z "$url" ]; then
+    # Fallback without the GitHub API (rate-limited on shared build IPs):
+    # resolve /releases/latest -> /releases/tag/<tag> and build the asset URL.
+    local tag_url tag ver cand
+    tag_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
+    tag="${tag_url##*/}"
+    ver="${tag#v}"
+    if [ -n "$tag" ] && [ "$tag" != "latest" ]; then
+      cand="https://github.com/${repo}/releases/download/${tag}/${name}_${ver}_${OS}_${ARCH}.zip"
+      if curl -fsSLI -o /dev/null "$cand" 2>/dev/null; then url="$cand"; fi
+    fi
+  fi
+  if [ -z "$url" ]; then
     echo "skip ${name}: no release asset for ${OS}/${ARCH}"
     return 0
   fi
