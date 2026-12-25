@@ -1,0 +1,420 @@
+import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as store from '../store';
+import { logDir } from '../store';
+import { getSettings } from '../settings';
+import { nowIso, uid } from '../helpers';
+import type { Audit, Asset, Finding, LogEntry, Severity, Wallet } from '../types';
+import type { CheckContext, CheckModule, NewFinding } from './context';
+import { createContext } from './context';
+import { HttpClient } from './http';
+import { MODULES, DEFAULT_MODULE_FLAGS } from './checks';
+import { correlateFindings } from './correlate';
+import { runExploitAgent } from './agent';
+import { checkDuplicate } from './duplicate';
+import { llmConfigured, summarizeAuditAI, triageFindingAI } from '../llm';
+import { isHostInScope, parseScopeText } from '../scope';
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __bmBus: EventEmitter | undefined;
+  // eslint-disable-next-line no-var
+  var __bmRunner: Runner | undefined;
+}
+
+export function bus(): EventEmitter {
+  if (!globalThis.__bmBus) {
+    const em = new EventEmitter();
+    em.setMaxListeners(200);
+    globalThis.__bmBus = em;
+  }
+  return globalThis.__bmBus;
+}
+
+export function getRunner(): Runner {
+  if (!globalThis.__bmRunner) globalThis.__bmRunner = new Runner();
+  return globalThis.__bmRunner;
+}
+
+const SEV_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+type TechStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error';
+interface TechState {
+  id: string;
+  name: string;
+  status: TechStatus;
+  findings: number;
+}
+
+export class Runner {
+  private jobs = new Map<string, AbortController>();
+
+  isRunning(id: string): boolean {
+    return this.jobs.has(id);
+  }
+
+  async start(auditId: string): Promise<{ ok: boolean; error?: string }> {
+    if (this.jobs.has(auditId)) return { ok: true };
+    const audit = (await store.all<Audit>('audits')).find((a) => a.id === auditId);
+    if (!audit) return { ok: false, error: 'Audit not found' };
+    const controller = new AbortController();
+    this.jobs.set(auditId, controller);
+    void this.execute(audit, controller)
+      .catch((err) => console.error('[runner] fatal', err))
+      .finally(() => this.jobs.delete(auditId));
+    return { ok: true };
+  }
+
+  async stop(auditId: string): Promise<void> {
+    const ctrl = this.jobs.get(auditId);
+    if (ctrl) {
+      ctrl.abort();
+    } else {
+      await store.update<Audit>('audits', auditId, { status: 'stopped', phase: 'Stopped', finishedAt: nowIso() });
+    }
+  }
+
+  private async execute(auditInput: Audit, controller: AbortController): Promise<void> {
+    const auditId = auditInput.id;
+    const startMs = Date.now();
+    const aborted = () => controller.signal.aborted;
+    const log = (type: LogEntry['type'], msg: string) => {
+      const entry: LogEntry = { ts: nowIso(), auditId, type, msg };
+      store.appendLog(auditId, entry);
+      bus().emit(`audit:${auditId}`, { type: 'log', entry });
+    };
+    const emitAudit = (audit: Audit) => bus().emit(`audit:${auditId}`, { type: 'audit', audit });
+    const patchAudit = async (patch: Partial<Audit>): Promise<Audit | null> => {
+      const updated = await store.update<Audit>('audits', auditId, patch);
+      if (updated) emitAudit(updated);
+      return updated;
+    };
+
+    let summaryText: string | undefined;
+
+    try {
+      // Fresh state for (re)runs
+      await store.replaceAll(
+        'findings',
+        (await store.all<Finding>('findings')).filter((f) => f.auditId !== auditId)
+      );
+      await store.replaceAll(
+        'assets',
+        (await store.all<Asset>('assets')).filter((a) => a.auditId !== auditId)
+      );
+      try {
+        fs.writeFileSync(path.join(logDir(), `${auditId}.jsonl`), '');
+      } catch {
+        /* ignore */
+      }
+
+      // Scope
+      let scope = auditInput.scope;
+      if ((!scope || !scope.inScope || scope.inScope.length === 0) && auditInput.scopeText?.trim()) {
+        scope = parseScopeText(auditInput.scopeText);
+      }
+      if (!scope || !scope.inScope) scope = { inScope: [], outOfScope: [], notes: '', source: 'auto' };
+      if (!scope.inScope.length) scope.inScope = [new URL(auditInput.targetUrl).hostname];
+
+      const targetHost = new URL(auditInput.targetUrl).hostname;
+      if (!isHostInScope(targetHost, scope)) {
+        throw new Error(
+          `Target ${targetHost} is outside the in-scope list (${scope.inScope.join(', ')}). Add it to in-scope before scanning.`
+        );
+      }
+
+      const selected = MODULES.filter(
+        (m) => (auditInput.options?.modules?.[m.id] ?? DEFAULT_MODULE_FLAGS[m.id] ?? true) !== false
+      );
+      const techniques: TechState[] = MODULES.map((m) => ({
+        id: m.id,
+        name: m.name,
+        status: selected.some((s) => s.id === m.id) ? 'pending' : 'skipped',
+        findings: 0,
+      }));
+      // The autonomous LLM agent is a technique entry too (skipped unless it runs)
+      techniques.push({ id: 'agent', name: 'Autonomous Agent (AI)', status: 'skipped', findings: 0 });
+      const setTech = (id: string, status: TechStatus) => {
+        const t = techniques.find((x) => x.id === id);
+        if (t) t.status = status;
+      };
+      const completed = () => techniques.filter((t) => ['done', 'error', 'skipped'].includes(t.status)).length;
+      const progress = () => Math.min(95, 5 + Math.round((completed() / techniques.length) * 85));
+
+      await patchAudit({
+        status: 'running',
+        phase: 'Initializing',
+        progress: 3,
+        startedAt: nowIso(),
+        finishedAt: undefined,
+        durationMs: undefined,
+        error: undefined,
+        summary: undefined,
+        creditUsed: undefined,
+        requestCount: undefined,
+        scope,
+        techniques,
+      });
+
+      log('phase', `Audit "${auditInput.name}" started — target ${auditInput.targetUrl}`);
+      log('info', `In-scope: ${scope.inScope.join(', ')}${scope.outOfScope.length ? ` | Out-of-scope: ${scope.outOfScope.join(', ')}` : ''}`);
+
+      const settings = await getSettings();
+      const proxyUrl =
+        auditInput.options?.proxyUrl ||
+        (settings.proxy.mode === 'proxy' && settings.proxy.url ? settings.proxy.url : undefined);
+      if (proxyUrl) log('info', `Egress proxy: ${proxyUrl}`);
+
+      const http = new HttpClient({
+        log: (type, msg) => log(type, msg),
+        proxyUrl,
+        userAgent: auditInput.options?.userAgent || settings.userAgent,
+        signal: controller.signal,
+        maxRequests: 320,
+      });
+
+      const findings: Finding[] = [];
+      const assetsSeen = new Set<string>();
+
+      const addFinding = async (f: NewFinding): Promise<Finding | null> => {
+        if (findings.some((x) => x.title === f.title && x.url === f.url)) return null;
+        const finding: Finding = {
+          id: uid(),
+          auditId,
+          createdAt: nowIso(),
+          status: f.status || 'open',
+          ...f,
+        } as Finding;
+        findings.push(finding);
+        await store.insert('findings', finding);
+        log('finding', `[${finding.severity.toUpperCase()}] ${finding.title}${finding.url ? ` — ${finding.url}` : ''}`);
+        bus().emit(`audit:${auditId}`, { type: 'finding', finding });
+        return finding;
+      };
+
+      const addAsset: CheckContext['addAsset'] = async (a) => {
+        const key = `${a.type}:${a.url}`;
+        if (assetsSeen.has(key)) return;
+        assetsSeen.add(key);
+        const asset: Asset = {
+          id: uid(),
+          auditId,
+          url: a.url,
+          host: a.host || (() => { try { return new URL(a.url).hostname; } catch { return targetHost; } })(),
+          type: a.type,
+          statusCode: a.statusCode,
+          title: a.title,
+          tech: a.tech,
+          attributes: a.attributes,
+          firstSeen: nowIso(),
+        };
+        await store.insert('assets', asset);
+      };
+
+      const ctx: CheckContext = createContext({
+        audit: { ...auditInput, scope },
+        targetUrl: auditInput.targetUrl,
+        http,
+        signal: controller.signal,
+        log,
+        addFinding,
+        addAsset,
+      });
+
+      const runModule = async (m: CheckModule) => {
+        if (aborted()) return;
+        setTech(m.id, 'running');
+        await patchAudit({ phase: m.name, progress: progress(), techniques: techniques.map((t) => ({ ...t })) });
+        log('phase', `▶ ${m.name}`);
+        try {
+          await m.run(ctx);
+          setTech(m.id, 'done');
+          log('info', `✔ ${m.name} finished (${findings.filter((f) => f.technique === m.id).length} finding(s))`);
+        } catch (err) {
+          setTech(m.id, 'error');
+          log('error', `${m.name} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        for (const t of techniques) t.findings = findings.filter((f) => f.technique === t.id).length;
+        await patchAudit({ techniques: techniques.map((t) => ({ ...t })), progress: progress() });
+      };
+
+      // 1. Recon first (populates URLs, parameters, forms, tech)
+      const recon = selected.find((m) => m.id === 'recon');
+      if (recon) await runModule(recon);
+
+      // 2. Remaining modules with bounded concurrency
+      const rest = selected.filter((m) => m.id !== 'recon');
+      const concurrency = Math.max(1, Math.min(4, auditInput.options?.concurrency || 2));
+      const queue = [...rest];
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (queue.length) {
+          if (aborted()) return;
+          const m = queue.shift()!;
+          await runModule(m);
+        }
+      });
+      await Promise.all(workers);
+
+      // 3. Correlation engine: link techniques into chains
+      if (!aborted()) {
+        await patchAudit({ phase: 'Correlating findings', progress: 88 });
+        log('phase', '▶ Correlation engine — linking findings across techniques');
+        const chains = await correlateFindings(ctx, findings);
+        for (const c of chains) {
+          // addFinding already pushed into findings through ctx.addFinding → runner addFinding
+          void c;
+        }
+        for (const t of techniques) t.findings = findings.filter((f) => f.technique === t.id).length;
+        await patchAudit({ techniques: techniques.map((t) => ({ ...t })), progress: 90 });
+        log('info', `Correlation complete — ${chains.length} chain finding(s) created`);
+      }
+
+      // 3b. Autonomous LLM exploitation agent (optional)
+      if (!aborted()) {
+        const agentSettings = await getSettings();
+        const agentCfg = agentSettings.agent || { enabled: true, maxSteps: 3 };
+        const agentModelReady = await llmConfigured();
+        if (agentModelReady && auditInput.options?.useAgent !== false && agentCfg.enabled) {
+          const maxSteps = Math.max(
+            1,
+            Math.min(8, Number(auditInput.options?.agentSteps ?? agentCfg.maxSteps ?? 3) || 3)
+          );
+          setTech('agent', 'running');
+          await patchAudit({
+            phase: 'Autonomous agent',
+            progress: 89,
+            techniques: techniques.map((t) => ({ ...t })),
+          });
+          log('phase', `▶ Autonomous exploitation agent — up to ${maxSteps} command step(s) with ${agentSettings.llm.model}`);
+          try {
+            const result = await runExploitAgent(ctx, findings, { maxSteps, signal: controller.signal });
+            setTech('agent', result.ran ? 'done' : 'skipped');
+            log('ai', `Agent finished: ${result.steps} step(s), ${result.commandCount} command(s), ${result.findingsCreated} finding(s)`);
+          } catch (err) {
+            setTech('agent', 'error');
+            log('error', `Agent failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          for (const t of techniques) t.findings = findings.filter((f) => f.technique === t.id).length;
+          await patchAudit({ techniques: techniques.map((t) => ({ ...t })), progress: 90 });
+        } else if (!agentModelReady) {
+          log('info', 'Autonomous agent skipped — no LLM key configured');
+        }
+      }
+
+      // 4. Duplicate check (local + public search)
+      if (!aborted()) {
+        await patchAudit({ phase: 'Duplicate check', progress: 92 });
+        log('phase', '▶ Duplicate check — looking for prior reports');
+        const dupTargets = findings
+          .filter((f) => !['chain', 'recon'].includes(f.category))
+          .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])
+          .slice(0, 5);
+        for (const f of dupTargets) {
+          if (aborted()) break;
+          try {
+            const dup = await checkDuplicate(f, auditInput);
+            f.duplicate = dup;
+            await store.update<Finding>('findings', f.id, { duplicate: dup });
+            bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
+            log(
+              'info',
+              dup.local
+                ? `Possible duplicate (previous audit): ${f.title} ↔ ${dup.local.title}`
+                : dup.matches.length
+                  ? `Public references for "${f.title}": ${dup.matches.length} match(es)`
+                  : `No public duplicate found for "${f.title}"`
+            );
+          } catch (err) {
+            log('error', `Duplicate check failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          // Be gentle with the public search endpoint between queries
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      // 5. AI validation and triage (optional, needs an OpenAI-compatible key)
+      if (!aborted()) {
+        const configured = await llmConfigured();
+        if (configured) {
+          await patchAudit({ phase: 'AI validation', progress: 95 });
+          log('ai', '▶ AI triage — verifying findings with the configured model');
+          const aiTargets = findings
+            .filter((f) => !['chain', 'recon'].includes(f.category) && f.severity !== 'info')
+            .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])
+            .slice(0, 4);
+          let aiFailures = 0;
+          for (const f of aiTargets) {
+            if (aborted()) break;
+            const r = await triageFindingAI(f, auditInput);
+            if (r) {
+              f.ai = { ...r, triagedAt: nowIso(), model: settings.llm.model };
+              await store.update<Finding>('findings', f.id, { ai: f.ai });
+              bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
+              log('ai', `AI verdict for "${f.title}": ${r.verdict} → ${r.severitySuggestion}`);
+              aiFailures = 0;
+            } else {
+              aiFailures++;
+              if (aiFailures >= 2) {
+                log('error', `AI calls are failing — check the API key, base URL and model in Settings (see Inference page for the exact error).`);
+                break;
+              }
+            }
+          }
+          if (aiFailures < 2) {
+            const sum = await summarizeAuditAI(auditInput, findings);
+            if (sum) {
+              summaryText = sum;
+              await patchAudit({ summary: sum });
+              log('ai', `Summary written: ${sum.slice(0, 160)}…`);
+            }
+          }
+        } else {
+          log('info', 'LLM not configured — skipping AI triage. Add a DeepSeek/OpenRouter-compatible key in Settings.');
+        }
+      }
+
+      // 6. Wallet (simulated credits)
+      const creditUsed = Number((http.requestCount * 0.002).toFixed(4));
+      try {
+        const w = store.getSingleton<Wallet>('wallet', { balance: 25, currency: 'USD', topups: [], spent: 0 });
+        w.balance = Math.max(0, Number((w.balance - creditUsed).toFixed(4)));
+        w.spent = Number(((w.spent || 0) + creditUsed).toFixed(4));
+        await store.setSingleton('wallet', w);
+      } catch {
+        /* non-fatal */
+      }
+
+      const finalStatus = aborted() ? 'stopped' : 'completed';
+      await patchAudit({
+        status: finalStatus,
+        phase: finalStatus === 'completed' ? 'Completed' : 'Stopped',
+        progress: 100,
+        finishedAt: nowIso(),
+        durationMs: Date.now() - startMs,
+        techniques: techniques.map((t) => ({ ...t })),
+        creditUsed,
+        requestCount: http.requestCount,
+        summary: summaryText,
+      });
+      log(
+        finalStatus === 'completed' ? 'done' : 'info',
+        finalStatus === 'completed'
+          ? `Audit completed in ${Math.round((Date.now() - startMs) / 1000)}s — ${findings.length} finding(s), ${http.requestCount} HTTP request(s), $${creditUsed} simulated credit used`
+          : `Audit stopped after ${Math.round((Date.now() - startMs) / 1000)}s — ${findings.length} finding(s)`
+      );
+      bus().emit(`audit:${auditId}`, { type: 'done', status: finalStatus });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      log('error', `Audit failed: ${msg}`);
+      await patchAudit({
+        status: 'failed',
+        phase: 'Failed',
+        error: msg,
+        finishedAt: nowIso(),
+        durationMs: Date.now() - startMs,
+      });
+      bus().emit(`audit:${auditId}`, { type: 'done', status: 'failed' });
+    }
+  }
+}

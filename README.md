@@ -1,0 +1,205 @@
+# BugMantri
+
+Autonomous security auditor — paste a target and your program scope, and BugMantri runs the whole pipeline server-side: scope parsing, recon, per-technique probes (CORS, XSS, SQLi, redirects, traversal, exposures…), duplicate checks, AI triage, attack-chain correlation and an attack graph with evidence.
+
+No terminal commands for you to paste: every probe is a real `curl` / `openssl` / shell command executed by the backend and streamed to the live console.
+
+## Features
+
+- **Landing + product UI** (dark theme, dashboard, audits, findings, assets, console, inference, code reviews, schedules, continuous testing, attack graph, settings, wallet).
+- **Scope intake**: paste the program description; heuristics (+ optional AI) extract in-scope/out-of-scope hosts. The engine refuses to run if the target host is outside the in-scope list.
+- **14 scanning techniques, each its own module**:
+  `recon`, `headers`, `cookies`, `methods`, `cors`, `tls`, `exposures`, `xss`, `sqli`, `redirect`, `traversal`, `ssrf`, `csrf`, `nuclei` (optional binary).
+- **Autonomous exploitation agent**: after the modules finish, an LLM agent (any configured DeepSeek/OpenRouter model) retrieves matching knowledge from the knowledge base, plans steps, and executes its own sandboxed `curl` / `python3` / `openssl` / `dig` commands against the in-scope target, reading the output and reporting verified findings. Every command is logged in the audit console. Steps are configurable in Settings (default 3) and can be disabled per audit.
+- **Knowledge base**: curated playbooks (`knowledge/playbooks/`) plus 100 imported cybersecurity skills (`knowledge/skills/`) — web, API, recon, mobile (Android/iOS), source review, cloud/IoT/Web3, chaining, reporting — searchable from the **Arsenal & Knowledge** page and used by the agent.
+- **Correlation engine**: links findings across techniques into chain findings with raised severity (e.g. CORS + session → account data theft; XSS + non-HttpOnly cookie → session hijack; SQLi + login form → auth bypass).
+- **Duplicate check**: compares each finding with earlier audits *and* searches public sources (disclosed report sites, advisories, blogs) for prior reports.
+- **AI triage (optional)**: any OpenAI-compatible endpoint (TokenRouter, OpenRouter, DeepSeek, Groq, local Ollama) verifies findings (true/false positive), suggests severity, writes remediation and the executive summary. The engine falls back to the `/responses` API automatically for routers that don't expose `/chat/completions`.
+- **Request log / evidence**: every finding carries the exact `curl` command and response snippet.
+- **Live console** via SSE: watch every command and result while the audit runs.
+- **Attack Graph**: asset → technique → findings → chains, clickable.
+- **Scheduled audits & continuous testing**: in-process scheduler re-runs the pipeline on an interval.
+- **Code Reviews**: paste a public GitHub repo URL; the server downloads the archive, unpacks it and scans for hardcoded secrets and risky sinks (file + line).
+- **Egress proxy** support (`http://` or `socks5://`) for changing the scan IP — configurable globally in Settings or per audit.
+- **Virtual wallet**: simulated credit ledger, no payment integration.
+- **Auth**: email+password accounts or one-click demo sign-in; sessions signed with HMAC.
+
+## Quick start (local)
+
+Requires Node 20+ (tested on Node 22) and `curl` + `openssl` on the host.
+
+```bash
+npm install
+npm run dev          # http://localhost:3000
+```
+
+Production build:
+
+```bash
+npm run build
+npm run start        # uses PORT env var, default 3000
+```
+
+Open the site → **Continue as demo** (or create an account) → **New audit**.
+
+### Try it against the bundled vulnerable lab
+
+```bash
+node scripts/vulnlab.mjs 4519
+```
+
+Then create an audit with target `http://127.0.0.1:4519` and scope text:
+
+```
+In scope:
+127.0.0.1
+
+Out of scope:
+example.org
+```
+
+The lab contains intentional bugs (CORS reflection with credentials, reflected XSS, SQLi error, open redirect, path traversal, exposed `.env`/`.git`, directory listing, GraphQL introspection, missing headers, cookie flags, TRACE). A completed audit should produce ~18 findings plus ~8 correlated chains. **Never expose the lab to the internet** — it is deliberately vulnerable.
+
+## Configuring the AI model (free)
+
+The deterministic engine works without any key. A key enables scope-analysis, finding triage and summaries.
+
+**Default provider — TokenRouter (tokenrouter.com):**
+
+| Setting | Value |
+|---|---|
+| Base URL | `https://api.tokenrouter.com/v1` (OpenAI-compatible) |
+| API key | create/copy at `https://www.tokenrouter.com/console/token` |
+| Free DeepSeek model | `deepseek/deepseek-v4.1-flash-1214-free` (as listed on `https://www.tokenrouter.com/models`) |
+
+Use **Settings → AI model** in the UI, or set env vars. Values saved in the UI take precedence; env vars seed the defaults when nothing is saved:
+
+| Variable | Example | Notes |
+|---|---|---|
+| `LLM_API_BASE` or `LLM_BASE_URL` | `https://api.tokenrouter.com/v1` | any OpenAI-compatible base URL |
+| `LLM_API_KEY` | TokenRouter key (or `sk-or-…` for OpenRouter, `tr_…` for tokenrouter.io, etc.) | leave empty to run without AI |
+| `LLM_MODEL` | `deepseek/deepseek-v4.1-flash-1214-free` | model id from the provider's models page |
+
+Presets in the Settings page cover TokenRouter (DeepSeek free / DeepSeek / GLM 5.3 Flash), OpenRouter (DeepSeek), DeepSeek official and local Ollama. Use **Test connection** to verify; every call and error is visible on the **Inference** page.
+
+If the key is valid but the model is not allowed for it, TokenRouter returns `403 model_access_denied` — enable the model for that API key in the TokenRouter console (Console → API Keys) or pick another model from `tokenrouter.com/models`, then press Test connection again.
+
+The free DeepSeek model is shared and rate-limited: expect HTTP 429 bursts (the engine retries twice with backoff) and 15–45 s per AI call because it reasons before answering. Findings that cannot be triaged in time simply stay without an AI verdict; the deterministic checks are unaffected.
+
+## Deployment
+
+### Render (recommended — runs the whole scanner)
+
+The app needs a long-lived Node process (child_process probes, SSE, in-process scheduler), so a web service such as Render is the right host.
+
+1. Push this repo to GitHub.
+2. Render dashboard → **New → Blueprint** → select the repo (it reads `render.yaml`).
+   Or **New → Web Service**: build `npm install && npm run build`, start `PATH="$PATH:./bin" npm run start`.
+3. Set env vars in Render: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (optional) — `SESSION_SECRET` is generated by the blueprint.
+4. Deploy; health check is `/api/health`.
+5. The build also runs `scripts/install-tools.sh` which downloads `nuclei` + `subfinder` into `./bin` when the release assets are reachable (optional — the app skips them gracefully if missing).
+
+Notes for the Render free plan:
+- The instance sleeps after inactivity and its disk is **ephemeral** — data in `./data` resets on redeploy/restart, and the scheduler only runs while the instance is awake. Add a persistent disk (paid) or run on your own always-on VM for 24/7 continuous testing.
+- Session cookies are `Secure` in production (HTTPS on Render). If you run the production build over plain HTTP on a LAN (`npm run start` + `http://192.168.x.x`), set `ALLOW_INSECURE_COOKIE=1`.
+
+### Vercel
+
+The UI works, but Vercel serverless functions are short-lived: long scans, SSE streaming and the in-process scheduler are not a good fit there. If you deploy the frontend separately, host the scanner API on Render/VM and point the pages at it — or simply deploy everything on Render.
+
+### Docker / Cloud Run (FreeMilk Publish)
+
+The repo includes a top-level `Dockerfile` (Node 22 slim + curl/openssl; listens on `$PORT`, default 8080):
+
+```bash
+docker build -t bugmantri .
+docker run --rm -p 8080:8080 -e LLM_BASE_URL=... -e LLM_API_KEY=... -e LLM_MODEL=... bugmantri
+```
+
+Notes: container filesystems are ephemeral — `./data` (audits, findings, users) resets on restart; container memory 512 MB is enough for the UI + engine, but heavy parallel audits benefit from a VM. The in-process scheduler only runs while the instance is up.
+
+### Any VPS / your own Mac
+
+```bash
+git clone <your repo> && cd BugMantri
+npm install && npm run build
+PORT=3000 npm run start
+# keep it alive with pm2/systemd; put nginx + HTTPS in front
+```
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenRouter/DeepSeek defaults, empty key | AI provider |
+| `SESSION_SECRET` | auto-generated into `data/meta.json` | signs session cookies |
+| `DATA_DIR` | `./data` | JSON store + audit logs |
+| `PROXY_URL` | — | default egress proxy for all probes |
+| `ALLOW_INSECURE_COOKIE` | — | allow cookie over plain HTTP in production |
+| `PORT` | `3000` | port for `npm run start` |
+
+## How an audit runs
+
+1. **Scope** — heuristics (and AI when enabled) parse the scope text; the target host must be in scope.
+2. **Recon** — fetch target, fingerprint stack, collect links/forms/parameters, `robots.txt`, `sitemap.xml`, and subdomains via certificate transparency (`crt.sh`, free, no key).
+3. **Techniques** — each module runs independently with its own findings and console output (concurrency configurable 1–4; global request budget 320 per audit; per-request timeouts).
+4. **Correlation** — rules combine findings into chain findings (stored with references to the source findings).
+5. **Duplicate check** — compares with earlier audits and queries a public search for prior reports (only high/medium findings, rate-limited politely).
+6. **AI triage** — top findings get a verdict + suggested severity + remediation; then an executive summary is generated.
+7. **Wallet** — simulated charge ($0.002 per request) is deducted and recorded.
+
+Safety properties: only benign GET/OPTIONS/TRACE requests plus non-destructive parameter probes; no write requests; out-of-scope hosts skipped; hard cap on requests, curl timeouts and a Stop button that aborts in-flight commands.
+
+## Project layout
+
+```
+app/                 Next.js App Router pages + API routes
+  (app)/             authenticated product pages (overview, audits, findings, arsenal, …)
+  api/               auth, audits, SSE stream, findings, assets, graph, schedules,
+                     settings, wallet, console, inference, code-reviews, tools, health
+components/          Shell, FindingPanel, LogView, GraphView, ScheduleManager, ui
+lib/
+  engine/            runner (orchestrator), agent (LLM exploitation agent),
+                     http (curl wrapper), exec (spawn),
+                     checks/ (recon, web, injection, exposures, ssrf, csrf, tls, nuclei),
+                     correlate (chains + graph), duplicate (prior-report search)
+  knowledge.ts       knowledge-base loader / keyword search
+knowledge/           playbooks + imported skills (markdown), used by the agent and Arsenal page
+  auth.ts settings.ts scope.ts audits.ts llm.ts scheduler.ts store.ts types.ts
+scripts/             install-tools.sh (nuclei/subfinder), vulnlab.mjs (test lab)
+data/                runtime store (gitignored)
+render.yaml          Render blueprint
+```
+
+## API summary
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/auth/register|login|demo|logout`, `GET /api/auth/me` | accounts & sessions |
+| `GET/POST /api/audits` | list / create (+`start`) audit |
+| `GET/POST /api/audits/[id]` | detail (audit, findings, assets, logs) / `start`, `stop`, `delete` |
+| `GET /api/audits/[id]/stream` | SSE: logs, findings, audit updates, done |
+| `GET /api/findings`, `GET/POST /api/findings/[id]` | list / detail / `duplicate-check`, `triage`, `status` |
+| `GET /api/assets` | discovered assets |
+| `GET /api/graph?auditId=` | attack graph nodes & edges |
+| `POST /api/scope/parse` | scope extraction (heuristic + optional AI) |
+| `GET/PUT /api/settings`, `POST /api/settings/test-llm` | LLM/proxy settings + connection test |
+| `GET/POST /api/schedules`, `POST /api/schedules/[id]` | schedules: create, toggle, run-now, delete |
+| `GET/POST /api/wallet` | balance, usage, top-up (demo) |
+| `GET /api/stats`, `/api/console`, `/api/inference`, `/api/tools` | dashboard, logs, LLM logs, tool availability |
+| `GET/POST /api/code-reviews` | white-box scan of a public GitHub repo |
+| `GET /api/health` | health check |
+
+## Limitations (honest list)
+
+- Black-box only from the outside: no authenticated session automation is implemented yet (custom headers can be injected per audit).
+- Nuclei template scanning requires the `nuclei` binary on the host (optional; the built-in checks run regardless).
+- The duplicate search relies on a free public HTML search endpoint; it can be rate-limited (the result is then marked “no public matches returned”).
+- The scheduler runs inside the Node process — on serverless or sleeping free hosts it only fires while the service is awake.
+- Free IP rotation is up to you: point `PROXY_URL` (or the per-audit proxy field) at your proxy/Tor/VM.
+- Public GitHub repos only for Code Reviews.
+- The wallet is simulated — no real billing.
+
+## Legal
+
+Only scan systems you own or have written permission to test, and stay within the agreed scope. Unauthorized scanning is illegal in most jurisdictions. BugMantri asks for an authorisation confirmation before starting an audit; you remain responsible for how you use it.

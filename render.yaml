@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: bugmantri
+    runtime: node
+    plan: free
+    buildCommand: (bash scripts/install-tools.sh || true) && npm install && npm run build
+    startCommand: PATH="$PATH:./bin" npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.2
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false

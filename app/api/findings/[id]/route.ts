@@ -1,0 +1,62 @@
+import { NextRequest } from 'next/server';
+import * as store from '@/lib/store';
+import { guard, readJson } from '@/lib/api';
+import { checkDuplicate } from '@/lib/engine/duplicate';
+import { triageFindingAI, llmConfigured } from '@/lib/llm';
+import { getSettings } from '@/lib/settings';
+import { nowIso } from '@/lib/helpers';
+import type { Audit, Finding } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = guard(req);
+  if (g.response) return g.response;
+  const { id } = await params;
+  const finding = (await store.all<Finding>('findings')).find((f) => f.id === id);
+  if (!finding) return Response.json({ error: 'Finding not found' }, { status: 404 });
+  return Response.json({ finding });
+}
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const g = guard(req);
+  if (g.response) return g.response;
+  const { id } = await params;
+  const body = await readJson<{ action?: string; status?: string }>(req);
+  const finding = (await store.all<Finding>('findings')).find((f) => f.id === id);
+  if (!finding) return Response.json({ error: 'Finding not found' }, { status: 404 });
+  const audit = (await store.all<Audit>('audits')).find((a) => a.id === finding.auditId);
+  if (!audit) return Response.json({ error: 'Parent audit not found' }, { status: 404 });
+
+  if (body.action === 'duplicate-check') {
+    const dup = await checkDuplicate(finding, audit);
+    const updated = await store.update<Finding>('findings', id, { duplicate: dup });
+    return Response.json({ finding: updated });
+  }
+
+  if (body.action === 'triage') {
+    if (!(await llmConfigured())) {
+      return Response.json(
+        { error: 'No LLM key configured. Add your DeepSeek/TokenRouter/OpenRouter key in Settings first.' },
+        { status: 400 }
+      );
+    }
+    const r = await triageFindingAI(finding, audit);
+    if (!r) return Response.json({ error: 'The model did not return a usable response. Check the key/model in Settings.' }, { status: 502 });
+    const settings = await getSettings();
+    const ai = { ...r, triagedAt: nowIso(), model: settings.llm.model };
+    const updated = await store.update<Finding>('findings', id, { ai, status: finding.status === 'open' ? 'triaged' : finding.status });
+    return Response.json({ finding: updated });
+  }
+
+  if (body.action === 'status') {
+    const allowed = ['open', 'triaged', 'false-positive', 'accepted', 'fixed'];
+    if (!body.status || !allowed.includes(body.status)) {
+      return Response.json({ error: 'Invalid status' }, { status: 400 });
+    }
+    const updated = await store.update<Finding>('findings', id, { status: body.status as Finding['status'] });
+    return Response.json({ finding: updated });
+  }
+
+  return Response.json({ error: 'Unknown action' }, { status: 400 });
+}

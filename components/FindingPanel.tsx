@@ -1,0 +1,229 @@
+'use client';
+
+import { useState } from 'react';
+import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2 } from 'lucide-react';
+import type { Finding } from '@/lib/types';
+import { CATEGORY_LABELS } from '@/lib/types';
+import { CopyButton, Notice, SevBadge } from './ui';
+import { formatDate } from '@/lib/helpers';
+
+export default function FindingPanel({
+  finding,
+  onClose,
+  onUpdate,
+}: {
+  finding: Finding;
+  onClose: () => void;
+  onUpdate: (f: Finding) => void;
+}) {
+  const [busy, setBusy] = useState<'dup' | 'ai' | null>(null);
+  const [error, setError] = useState('');
+  const [openEvidence, setOpenEvidence] = useState<number | null>(0);
+
+  const act = async (action: 'duplicate-check' | 'triage' | 'status', extra?: Record<string, unknown>) => {
+    setError('');
+    setBusy(action === 'duplicate-check' ? 'dup' : action === 'triage' ? 'ai' : null);
+    try {
+      const res = await fetch(`/api/findings/${finding.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...extra }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      onUpdate(data.finding);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="drawer-backdrop" onClick={onClose}>
+      <div className="drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="row-between">
+          <div className="row wrap" style={{ gap: 8 }}>
+            <SevBadge severity={finding.severity} />
+            <span className="badge">{CATEGORY_LABELS[finding.category] || finding.category}</span>
+            <span className="badge">CVSS {finding.cvss.toFixed(1)}</span>
+            <span className="badge">{finding.confidence} confidence</span>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div>
+          <h2 style={{ margin: 0, fontSize: 19, letterSpacing: '-0.01em', lineHeight: 1.3 }}>{finding.title}</h2>
+          {finding.url && (
+            <div className="row" style={{ gap: 6, marginTop: 8 }}>
+              <span className="mono small muted" style={{ wordBreak: 'break-all' }}>
+                {finding.url}
+              </span>
+              <CopyButton text={finding.url} />
+            </div>
+          )}
+          <div className="faint small" style={{ marginTop: 6 }}>
+            Found {formatDate(finding.createdAt)} · technique <span className="mono">{finding.technique}</span>
+          </div>
+        </div>
+
+        {error && <Notice kind="error">{error}</Notice>}
+
+        <div className="row wrap" style={{ gap: 8 }}>
+          <button type="button" className="btn btn-sm" onClick={() => act('duplicate-check')} disabled={busy !== null}>
+            {busy === 'dup' ? <Loader2 size={13} className="spin" /> : <Search size={13} />}
+            {finding.duplicate ? 'Re-check duplicates' : 'Check if reported before'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => act('triage')} disabled={busy !== null}>
+            {busy === 'ai' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+            {finding.ai ? 'Re-verify with AI' : 'Verify with AI'}
+          </button>
+          <select
+            className="select"
+            style={{ width: 160, padding: '5px 8px', fontSize: 12 }}
+            value={finding.status}
+            onChange={(e) => act('status', { status: e.target.value })}
+          >
+            <option value="open">Status: Open</option>
+            <option value="triaged">Triaged</option>
+            <option value="accepted">Accepted</option>
+            <option value="false-positive">False positive</option>
+            <option value="fixed">Fixed</option>
+          </select>
+        </div>
+
+        {finding.ai && (
+          <div className="card" style={{ borderColor: 'rgba(167,139,250,0.3)', background: 'rgba(167,139,250,0.05)' }}>
+            <div className="card-body col" style={{ gap: 8 }}>
+              <div className="row-between">
+                <div className="row" style={{ gap: 8 }}>
+                  <Sparkles size={14} color="#c4b5fd" />
+                  <strong style={{ fontSize: 12.5 }}>AI verification</strong>
+                </div>
+                <span className={`badge ${finding.ai.verdict === 'false-positive' ? 'badge-warn' : 'badge-purple'}`}>
+                  {finding.ai.verdict}
+                </span>
+              </div>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <span className="badge">Suggested severity: {finding.ai.severitySuggestion}</span>
+                <span className="faint small">
+                  {finding.ai.model} · {formatDate(finding.ai.triagedAt)}
+                </span>
+              </div>
+              {finding.ai.summary && <div style={{ fontSize: 12.5, lineHeight: 1.6 }}>{finding.ai.summary}</div>}
+              {finding.ai.remediation && (
+                <div className="small muted">
+                  <strong className="faint">Remediation: </strong>
+                  {finding.ai.remediation}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="col" style={{ gap: 12 }}>
+          <div>
+            <div className="label" style={{ marginBottom: 4 }}>Description</div>
+            <div style={{ fontSize: 13, lineHeight: 1.65, color: 'var(--text)' }}>{finding.description}</div>
+          </div>
+          <div>
+            <div className="label" style={{ marginBottom: 4 }}>Impact</div>
+            <div style={{ fontSize: 13, lineHeight: 1.65, color: 'var(--text-2)' }}>{finding.impact}</div>
+          </div>
+          <div>
+            <div className="label" style={{ marginBottom: 4 }}>Remediation</div>
+            <div style={{ fontSize: 13, lineHeight: 1.65, color: 'var(--text-2)' }}>{finding.remediation}</div>
+          </div>
+        </div>
+
+        {finding.chain && (
+          <div>
+            <div className="label" style={{ marginBottom: 6 }}>Chain — combined from</div>
+            <div className="col" style={{ gap: 6 }}>
+              {(finding.chain.from || []).map((fid, i) => (
+                <div key={fid} className="evidence-block">
+                  <div className="evidence-label">
+                    <span className="row" style={{ gap: 6 }}>
+                      <Link2 size={11} /> Source finding {i + 1}
+                    </span>
+                  </div>
+                  <div className="evidence-pre" style={{ whiteSpace: 'pre-wrap' }}>
+                    Finding id: {fid}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <div className="label" style={{ marginBottom: 6 }}>Duplicate check</div>
+          {finding.duplicate ? (
+            <div className="card">
+              <div className="card-body col" style={{ gap: 8 }}>
+                <div className="small muted">
+                  Checked {formatDate(finding.duplicate.checkedAt)} · query:{' '}
+                  <span className="mono">{finding.duplicate.query || 'n/a'}</span>
+                </div>
+                {finding.duplicate.local && (
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="badge badge-warn">Seen before</span>
+                    <span className="small">
+                      Also found in an earlier audit: <strong>{finding.duplicate.local.title}</strong>
+                    </span>
+                  </div>
+                )}
+                {finding.duplicate.matches.length > 0 ? (
+                  <div className="col" style={{ gap: 6 }}>
+                    <div className="small muted">Public references that may already document this issue:</div>
+                    {finding.duplicate.matches.map((m, i) => (
+                      <a
+                        key={i}
+                        href={m.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="row"
+                        style={{ gap: 6, fontSize: 12.5, color: '#9ec1ff' }}
+                      >
+                        <ExternalLink size={12} />
+                        <span>{m.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="small faint">{finding.duplicate.note || 'No public match found — likely unreported (check the program rules before submitting).'}</div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="small faint">Not checked yet. Use “Check if reported before”.</div>
+          )}
+        </div>
+
+        <div>
+          <div className="label" style={{ marginBottom: 6 }}>Evidence</div>
+          <div className="col" style={{ gap: 8 }}>
+            {finding.evidence.map((ev, i) => (
+              <div className="evidence-block" key={i}>
+                <div
+                  className="evidence-label"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setOpenEvidence(openEvidence === i ? null : i)}
+                >
+                  <span>{ev.label}</span>
+                  <span className="row" style={{ gap: 8 }}>
+                    <CopyButton text={ev.content} />
+                    <CheckCircle2 size={11} style={{ opacity: openEvidence === i ? 1 : 0.2 }} />
+                  </span>
+                </div>
+                {openEvidence === i && <pre className="evidence-pre">{ev.content}</pre>}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
