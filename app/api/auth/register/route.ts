@@ -3,6 +3,7 @@ import * as store from '@/lib/store';
 import { ADMIN_EMAIL, hashPassword, setSessionCookie } from '@/lib/auth';
 import { nowIso, uid } from '@/lib/helpers';
 import { publicUser, readJson } from '@/lib/api';
+import { notifyNewSignup } from '@/lib/notify';
 import type { User } from '@/lib/types';
 
 export async function POST(req: NextRequest) {
@@ -42,6 +43,12 @@ export async function POST(req: NextRequest) {
   await store.insert('users', user);
 
   if (!isMainAdmin) {
+    // Email the administrator that a signup is waiting (best effort — never blocks or fails signup).
+    void notifyNewSignup(user)
+      .then((r) => {
+        if (!r.ok) console.warn(`[register] admin notification not delivered via ${r.via}: ${r.detail || 'unknown'}`);
+      })
+      .catch(() => undefined);
     // New accounts need approval from the main admin before they can sign in.
     return NextResponse.json({ user: publicUser(user), pending: true }, { status: 201 });
   }

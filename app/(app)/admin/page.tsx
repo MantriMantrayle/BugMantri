@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, Check, Ban, Trash2, RotateCcw, RefreshCw, Users, Clock } from 'lucide-react';
+import { ShieldCheck, Check, Ban, Trash2, RotateCcw, RefreshCw, Users, Clock, Mail } from 'lucide-react';
 import { Empty, Notice, Spinner } from '@/components/ui';
 import { formatDate, timeAgo } from '@/lib/helpers';
 
@@ -27,6 +27,38 @@ export default function AdminPage() {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [mailBusy, setMailBusy] = useState(false);
+  const [mailMsg, setMailMsg] = useState('');
+  const [mailOk, setMailOk] = useState(true);
+
+  const testEmail = async () => {
+    setMailBusy(true);
+    setMailMsg('');
+    setErr('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test-email' }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not send the test email');
+      if (d.ok) {
+        setMailOk(true);
+        setMailMsg('Test email sent to the administrator inbox.');
+      } else {
+        setMailOk(false);
+        setMailMsg(
+          `Test email not delivered yet: ${d.detail || 'the administrator inbox needs to click the one-time "Activate Form" email first, then try again'}.`
+        );
+      }
+    } catch (e) {
+      setMailOk(false);
+      setMailMsg(e instanceof Error ? e.message : 'Could not send the test email');
+    } finally {
+      setMailBusy(false);
+    }
+  };
 
   const load = useCallback(() => {
     fetch('/api/admin/users')
@@ -94,7 +126,7 @@ export default function AdminPage() {
           <div className="page-sub">
             {data ? (
               <>
-                Main administrator: <strong>{data.adminEmail}</strong> — new signups wait here until you approve them, and you can block or remove any account at any time.
+                New signups wait here until you approve them. You can block or remove any account at any time.
               </>
             ) : (
               'Manage who can use this BugMantri instance.'
@@ -102,6 +134,9 @@ export default function AdminPage() {
           </div>
         </div>
         <div className="page-actions">
+          <button type="button" className="btn" onClick={testEmail} disabled={mailBusy}>
+            {mailBusy ? <Spinner size={12} /> : <Mail size={13} />} Send test email
+          </button>
           <button type="button" className="btn" onClick={load}>
             <RefreshCw size={13} /> Refresh
           </button>
@@ -111,6 +146,7 @@ export default function AdminPage() {
       <div className="page-content">
         {err && <Notice kind="error">{err}</Notice>}
         {msg && <Notice kind="ok">{msg}</Notice>}
+        {mailMsg && <Notice kind={mailOk ? 'ok' : 'warn'}>{mailMsg}</Notice>}
 
         <div className="stat-grid">
           <div className="stat-card">
@@ -213,8 +249,10 @@ export default function AdminPage() {
         </div>
 
         <div className="small faint">
-          Sign in with the main admin email (<span className="mono">{data?.adminEmail || 'thakurshivam2307@gmail.com'}</span>) to manage users — that account is always active and admin.
-          Removing an account deletes the user and their audits/schedules/settings/wallet, and signs them out immediately.
+          You are signed in as the main administrator — that account is always active and admin. New signups
+          send an approval email to the administrator inbox (use “Send test email” to check delivery; the first
+          email may ask you to click “Activate Form” once). Removing an account deletes the user and their
+          audits/schedules/settings/wallet, and signs them out immediately.
         </div>
       </div>
     </>

@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import * as store from '@/lib/store';
 import { guard, readJson } from '@/lib/api';
 import { ADMIN_EMAIL, isAdmin } from '@/lib/auth';
+import { notifyTestEmail } from '@/lib/notify';
 import type { Audit, Asset, Finding, InferenceLog, Schedule, User } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,10 @@ export async function POST(req: NextRequest) {
   if (!isAdmin(g.user)) return Response.json({ error: 'Admin access only' }, { status: 403 });
   const body = await readJson<{ action?: string; userId?: string }>(req);
   const action = body.action || '';
+  if (action === 'test-email') {
+    const r = await notifyTestEmail();
+    return Response.json({ ok: r.ok, via: r.via, detail: r.detail || '' });
+  }
   const users = await store.all<User>('users');
   const target = users.find((u) => u.id === body.userId);
   if (!target) return Response.json({ error: 'User not found' }, { status: 404 });

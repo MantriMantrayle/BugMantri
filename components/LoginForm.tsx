@@ -37,7 +37,7 @@ export default function LoginForm() {
       if (!res.ok) throw new Error(data.error || 'Something went wrong');
       if (data.pending) {
         setPendingMsg(
-          'Account created. Your access is waiting for approval from the administrator (thakurshivam2307@gmail.com) — you can sign in as soon as it is approved.'
+          'Account created. Your access is waiting for approval from the administrator — you can sign in as soon as it is approved.'
         );
         setMode('login');
         setPassword('');

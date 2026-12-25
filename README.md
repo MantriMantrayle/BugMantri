@@ -26,7 +26,7 @@ No terminal commands for you to paste: every probe is a real `curl` / `openssl` 
 - **IP rotation / proxy pool**: Settings → IP rotation accepts a list of HTTP/SOCKS proxies (or loads a free proxy list). Requests round-robin across healthy IPs; Cloudflare challenges / 403 / 429 / 503 or proxy failures mark that IP as cooling down and the request is instantly retried with the next proxy.
 - **Program Monitor**: HuntDeck-style tracking of bug bounty / disclosure programs and target changes across platforms — HackerOne, Bugcrowd, Intigriti, YesWeHack, Federacy, Immunefi, HackenProof via bountyindex.in and bugbounty.fyi, VDPs via disclose.io, directory via bugbountydirectory.com, plus self-hosted `security.txt` watches. Detects added / removed / updated programs, syncs every 6h, and starts an audit from any changed target with one click.
 - **CAPTCHA solver**: the `captcha` module detects image CAPTCHAs, reCAPTCHA, hCaptcha and Cloudflare Turnstile on tested pages. Image captchas are solved locally for free — images are pre-processed with Pillow and read with Tesseract OCR (multiple variants + confidence voting). Token captchas use a user-supplied 2Captcha-compatible key (Settings → CAPTCHA solver). The IDOR two-account signup automatically solves a CAPTCHA on the registration form before submitting.
-- **Admin & signup approval**: `thakurshivam2307@gmail.com` is the main admin — registering with that email creates an active admin account. Every other new signup starts as **pending** and cannot sign in until the admin approves it on the Admin · Users page; the admin can block (instant lockout) or remove (deletes account + workspace data) any account at any time. The main admin account itself cannot be blocked or removed.
+- **Admin & signup approval**: `thakurshivam2307@gmail.com` is the main admin — registering with that email creates an active admin account. Every other new signup starts as **pending** and cannot sign in until the admin approves it on the Admin · Users page; the admin can block (instant lockout) or remove (deletes account + workspace data) any account at any time. The main admin account itself cannot be blocked or removed. The website never shows the admin's email address to users (messages just say “the administrator”); instead, each new signup emails the administrator a notification (best-effort, via FormSubmit with no key — click its one-time “Activate Form” link — or via `RESEND_API_KEY` when set). Use **Admin · Users → Send test email** to check delivery.
 - **Multi-user**: every registered account gets its own dashboard, audits, findings, assets, schedules, wallet and settings — and connects its own LLM provider key. Provider presets: TokenRouter, OpenRouter, DeepSeek, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, Ollama, custom.
 - **Egress proxy** support (`http://` or `socks5://`) for changing the scan IP — configurable globally in Settings or per audit.
 - **Virtual wallet**: simulated credit ledger, no payment integration.
@@ -146,6 +146,9 @@ PORT=3000 npm run start
 | `PROXY_URL` | — | default egress proxy for all probes |
 | `ALLOW_INSECURE_COOKIE` | — | allow cookie over plain HTTP in production |
 | `PORT` | `3000` | port for `npm run start` |
+| `PUBLIC_URL` | `https://bugmantri.onrender.com` | base URL used in notification emails |
+| `RESEND_API_KEY` + `MAIL_FROM` | — | optional: send admin notifications through Resend instead of the keyless FormSubmit relay |
+| `ADMIN_NOTIFY_WEBHOOK` | — | optional: POST admin notifications as JSON to your own webhook instead |
 
 ## How an audit runs
 
