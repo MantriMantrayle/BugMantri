@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { guard, readJson } from '@/lib/api';
-import { getSettings, normalizeProxyConfig, saveSettings } from '@/lib/settings';
+import { getSettings, normalizeModels, normalizeProxyConfig, normalizeProviders, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -34,6 +34,8 @@ export async function PUT(req: NextRequest) {
       apiKey: body.captcha?.apiKey ?? current.captcha.apiKey,
       baseUrl: body.captcha?.baseUrl ?? current.captcha.baseUrl,
     },
+    providers: body.providers !== undefined ? normalizeProviders(body.providers) : current.providers || [],
+    models: body.models !== undefined ? normalizeModels(body.models) : current.models || {},
   };
   await saveSettings(g.user.id, next);
   return Response.json({ settings: await getSettings(g.user.id) });

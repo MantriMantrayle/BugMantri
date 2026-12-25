@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera } from 'lucide-react';
+import { X, Sparkles, Search, ExternalLink, Loader2, CheckCircle2, Link2, Camera, ThumbsUp, ThumbsDown } from 'lucide-react';
 import type { Finding } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
 import { CopyButton, Notice, SevBadge } from './ui';
@@ -19,6 +19,29 @@ export default function FindingPanel({
   const [busy, setBusy] = useState<'dup' | 'ai' | null>(null);
   const [error, setError] = useState('');
   const [openEvidence, setOpenEvidence] = useState<number | null>(0);
+  const [fbNote, setFbNote] = useState('');
+  const [fbSeverity, setFbSeverity] = useState('');
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbDone, setFbDone] = useState('');
+
+  const sendFeedback = async (helpful: boolean) => {
+    setFbBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ findingId: finding.id, helpful, note: fbNote.trim() || undefined, correctSeverity: fbSeverity || undefined }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not save feedback');
+      setFbDone(helpful ? 'Recorded as confirmed true positive — training signal saved.' : 'Recorded as rejected false positive — training signal saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save feedback');
+    } finally {
+      setFbBusy(false);
+    }
+  };
 
   const act = async (action: 'duplicate-check' | 'triage' | 'status', extra?: Record<string, unknown>) => {
     setError('');
@@ -131,6 +154,47 @@ export default function FindingPanel({
             </div>
           </div>
         )}
+
+        <div className="card" style={{ borderColor: 'rgba(143,221,159,0.22)' }}>
+          <div className="card-body col" style={{ gap: 8 }}>
+            <strong style={{ fontSize: 12.5 }}>Train the agents — is this finding real?</strong>
+            <div className="small faint">
+              Your verdict is saved as feedback and fed back into the triage, scope and report agents (learning loop).
+            </div>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <select
+                className="select"
+                style={{ width: 180, padding: '5px 8px', fontSize: 12 }}
+                value={fbSeverity}
+                onChange={(e) => setFbSeverity(e.target.value)}
+              >
+                <option value="">Correct severity (optional)</option>
+                <option value="critical">critical</option>
+                <option value="high">high</option>
+                <option value="medium">medium</option>
+                <option value="low">low</option>
+                <option value="info">info</option>
+              </select>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 180, padding: '5px 8px', fontSize: 12 }}
+                placeholder="Optional note (e.g. not exploitable here because…)"
+                value={fbNote}
+                onChange={(e) => setFbNote(e.target.value)}
+                maxLength={400}
+              />
+            </div>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => sendFeedback(true)} disabled={fbBusy}>
+                {fbBusy ? <Loader2 size={12} className="spin" /> : <ThumbsUp size={12} />} True positive
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => sendFeedback(false)} disabled={fbBusy}>
+                <ThumbsDown size={12} /> False positive
+              </button>
+              {fbDone && <span className="small" style={{ color: '#8fdd9f' }}>{fbDone}</span>}
+            </div>
+          </div>
+        </div>
 
         <div className="col" style={{ gap: 12 }}>
           <div>

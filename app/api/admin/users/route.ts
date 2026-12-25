@@ -3,6 +3,7 @@ import * as store from '@/lib/store';
 import { guard, readJson } from '@/lib/api';
 import { ADMIN_EMAIL, isAdmin } from '@/lib/auth';
 import { notifyTestEmail } from '@/lib/notify';
+import { logActivity } from '@/lib/activity';
 import type { Audit, Asset, Finding, InferenceLog, Schedule, User } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -80,5 +81,14 @@ export async function POST(req: NextRequest) {
   } else {
     return Response.json({ error: 'Unknown action' }, { status: 400 });
   }
+  void logActivity({
+    userId: g.user.id,
+    email: g.user.email,
+    name: g.user.name,
+    type: 'admin_action',
+    path: '/admin',
+    meta: { action, targetEmail: target.email, targetName: target.name, targetId: target.id },
+    req,
+  });
   return Response.json(await overview());
 }

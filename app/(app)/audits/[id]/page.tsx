@@ -18,8 +18,14 @@ import {
   ShieldAlert,
   Sparkles,
   Camera,
+  FileText,
+  Upload,
+  Download,
+  Copy,
+  Check,
+  RefreshCw,
 } from 'lucide-react';
-import type { Audit, Finding, LogEntry } from '@/lib/types';
+import type { Audit, Finding, LogEntry, UserFile } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/types';
 import { formatDate, formatDuration } from '@/lib/helpers';
 import { CopyButton, Empty, Notice, SevBadge, StatusBadge } from '@/components/ui';
@@ -37,6 +43,14 @@ export default function AuditDetailPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState('');
+  const [reportEngine, setReportEngine] = useState<string>('');
+  const [reportBusy, setReportBusy] = useState<'ai' | 'template' | null>(null);
+  const [reportErr, setReportErr] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [files, setFiles] = useState<UserFile[]>([]);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileMsg, setFileMsg] = useState('');
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/audits/${id}`);
@@ -49,7 +63,80 @@ export default function AuditDetailPage() {
     setFindings(d.findings || []);
     setLogs(d.logs || []);
     setAssetsCount((d.assets || []).length);
+    if (d.audit?.report) {
+      setReport(d.audit.report);
+      setReportEngine(d.audit.reportEngine || 'template');
+    }
+    fetch(`/api/files?auditId=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((fd) => {
+        if (fd?.files) setFiles(fd.files);
+      })
+      .catch(() => undefined);
   }, [id]);
+
+  const genReport = async (engine: 'ai' | 'template') => {
+    setReportBusy(engine);
+    setReportErr('');
+    try {
+      const res = await fetch(`/api/audits/${id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engine }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not generate the report');
+      setReport(d.report || '');
+      setReportEngine(d.engine || engine);
+    } catch (e) {
+      setReportErr(e instanceof Error ? e.message : 'Could not generate the report');
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
+  const copyReport = async () => {
+    try {
+      await navigator.clipboard.writeText(report);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const downloadReport = () => {
+    const blob = new Blob([report], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(audit?.name || 'bugmantri-report').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()}-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const uploadAuditFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileBusy(true);
+    setFileMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('category', 'Evidence');
+      fd.append('auditId', id);
+      const res = await fetch('/api/files', { method: 'POST', body: fd });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Upload failed');
+      setFileMsg(`Attached ${file.name}`);
+      setFiles((prev) => [d.file, ...prev]);
+    } catch (err) {
+      setFileMsg(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setFileBusy(false);
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -353,6 +440,106 @@ export default function AuditDetailPage() {
                   </tbody>
                 </table>
               </div>
+            )}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <FileText size={15} color="#c4b5fd" />
+              <div>
+                <div className="card-title">Bug bounty report</div>
+                <div className="card-sub">
+                  Submission-ready Markdown report built from this audit&apos;s verified findings and evidence.
+                  {reportEngine ? ` Current draft: ${reportEngine === 'ai' ? 'AI-written' : 'deterministic template'}.` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button type="button" className="btn btn-sm" onClick={() => genReport('template')} disabled={reportBusy !== null}>
+                {reportBusy === 'template' ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />} Template
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => genReport('ai')} disabled={reportBusy !== null}>
+                {reportBusy === 'ai' ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />} Write with AI
+              </button>
+              {report && (
+                <>
+                  <button type="button" className="btn btn-sm" onClick={copyReport}>
+                    {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={downloadReport}>
+                    <Download size={12} /> .md
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="card-body col" style={{ gap: 8 }}>
+            {reportErr && <Notice kind="error">{reportErr}</Notice>}
+            {report ? (
+              <pre
+                className="mono small"
+                style={{
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  maxHeight: 360,
+                  overflowY: 'auto',
+                  background: 'rgba(0,0,0,0.25)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  borderRadius: 8,
+                  padding: 12,
+                  margin: 0,
+                  lineHeight: 1.55,
+                }}
+              >
+                {report}
+              </pre>
+            ) : (
+              <div className="faint small">
+                No report yet — click “Template” for an instant draft (no LLM needed) or “Write with AI” to have the Report Writer agent compose it.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <FileText size={15} color="#8fdd9f" />
+              <div>
+                <div className="card-title">Attached documents ({files.length})</div>
+                <div className="card-sub">Authorization papers, scope PDFs, evidence screenshots or reports attached to this audit.</div>
+              </div>
+            </div>
+            <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
+              {fileBusy ? <Loader2 size={12} className="spin" /> : <Upload size={12} />} Attach file
+              <input type="file" style={{ display: 'none' }} onChange={uploadAuditFile} />
+            </label>
+          </div>
+          <div className="card-body col" style={{ gap: 8 }}>
+            {fileMsg && <Notice kind="info">{fileMsg}</Notice>}
+            {files.length === 0 ? (
+              <div className="faint small">No documents attached to this audit yet.</div>
+            ) : (
+              files.map((f) => (
+                <div key={f.id} className="row-between" style={{ gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 12.5, wordBreak: 'break-all' }}>{f.label || f.name}</div>
+                    <div className="faint small">
+                      {f.category} · {(f.size / 1024).toFixed(1)} KB · {formatDate(f.uploadedAt)}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <a className="btn btn-sm" href={`/api/files/${f.id}`} target="_blank" rel="noreferrer">
+                      Open
+                    </a>
+                    <a className="btn btn-sm" href={`/api/files/${f.id}?download=1`}>
+                      <Download size={12} />
+                    </a>
+                  </div>
+                </div>
+              ))
             )}
           </div>
         </div>

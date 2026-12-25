@@ -22,6 +22,13 @@ No terminal commands for you to paste: every probe is a real `curl` / `openssl` 
 - **Code Reviews**: paste a public GitHub repo URL; the server downloads the archive, unpacks it and scans for hardcoded secrets and risky sinks (file + line).
 - **IDOR tester (two accounts + temp mail)**: creates two real accounts using temporary email inboxes, signs both in with separate cookie jars, learns account A's identifiers and checks whether account B can read A's objects — evidence includes the B-session request and the leaked A data. Temp-mail provider chain in priority order: **smailpro → tempmail.ai → emailnator → internxt → openinbox → mail.tm → mail.gw → Guerrilla Mail**; when the target rejects an address as temporary/disposable mail the tester automatically switches to the next provider and retries. You can also provide two existing test accounts (email + password) in the New audit form — BugMantri signs in with them instead of registering.
 - **Postgres storage (Neon / Supabase)**: set `DATABASE_URL` and every collection (users, audits, findings, assets, settings, wallets, programs, schedules, code reviews, inference logs) plus the audit logs are stored in Postgres — tables are created automatically on first use. Without `DATABASE_URL` the app uses the local JSON-file store in `./data`. On hosts with an ephemeral disk (Render free plan, containers) setting `DATABASE_URL` is what keeps accounts and audits across restarts and deploys.
+- **Admin Dashboard** (`/admin`, admins only): live monitoring of every account — who is online right now (90-second heartbeat), screen time accumulated from visible-tab heartbeats, page views, device (browser/OS/type/screen/viewport/cores/RAM), timezone, language, IP + approximate geolocation, sign-in history and full event timeline; per-user dossier with targets/audits and documents; detailed **access requests** (everything captured about the requester at signup) with approve/reject; every audit across all users with target and status; all uploaded documents; all Hermes tasks. Access is gated to admins; actions (approve/block/unblock/remove) are logged too.
+- **Documents & file uploads** (`/documents`): attach authorization letters, scope papers, evidence, ID documents and reports (up to 4 MB each, images/PDF/text/office). Files are stored in the database (survive Render restarts), can be linked to an audit, opened inline (served sandboxed with `nosniff` + CSP so uploaded HTML/SVG cannot run scripts) or downloaded, and administrators can review every upload from the Admin Dashboard. Audits also have an “Attached documents” card for one-click uploads.
+- **Hermes Agent** (`/hermes`): a built-in Hermes-style background automation agent — give it a goal and it plans step by step, using a sandboxed tool loop (`run` allow-listed shell commands like curl/python3/openssl/dig, `http` GET, `remember` durable memory, `finish`). Tasks run immediately or on an interval (scheduler), every step (thought / tool / output / final) is stored and shown live, and templates cover target watching, server hygiene, DNS/TLS recon and digests. Runs on the same multi-provider model chain.
+- **Multi-agent pipeline & AI Agents page** (`/agents`): 12 specialised agents (Planner, Recon, Web Auditor, Injection Specialist, Access-Control/IDOR Agent, CAPTCHA Agent, Exploit Agent, Correlation Agent, Duplicate Hunter, Verifier & Triage, Report Writer, Hermes Automation Agent), each with defined skills. The page shows the model routing chain, agent roster, per-model success/latency stats and the learning loop.
+- **Multi-model routing — no single-vendor lock-in**: Settings → **Model chain** lets you add up to 8 fallback providers (TokenRouter, OpenRouter, Groq, Cerebras, Gemini, Mistral, Together, Fireworks, xAI, Anthropic, Ollama, custom). Every agent call tries the primary provider first and automatically rolls over to the next one on rate limits, auth errors, timeouts or model-access failures. Optional per-agent model overrides (triage, report writer, Hermes, exploit agent).
+- **Report Writer agent**: every completed audit gets a submission-ready Markdown bug-bounty report automatically (deterministic template, no LLM needed). On the audit page you can regenerate it as a plain template or have the AI Report Writer compose it (falls back to the template), then copy or download it as `.md`.
+- **Learning loop (“training”)**: every finding panel lets you confirm or reject a result (true/false positive, corrected severity, note). Feedback is stored and fed back into the triage, scope and report prompts as few-shot guidance, so agents improve on your targets with use. Stats and recent feedback appear on `/agents`.
 - **Terminal evidence images**: every audit and every finding can be exported as an SVG “terminal screenshot” rendered verbatim from the stored execution log (`/api/audits/[id]/evidence?findingId=…`) — real timestamps, commands and outputs, never hand-written.
 - **IP rotation / proxy pool**: Settings → IP rotation accepts a list of HTTP/SOCKS proxies (or loads a free proxy list). Requests round-robin across healthy IPs; Cloudflare challenges / 403 / 429 / 503 or proxy failures mark that IP as cooling down and the request is instantly retried with the next proxy.
 - **Program Monitor**: HuntDeck-style tracking of bug bounty / disclosure programs and target changes across platforms — HackerOne, Bugcrowd, Intigriti, YesWeHack, Federacy, Immunefi, HackenProof via bountyindex.in and bugbounty.fyi, VDPs via disclose.io, directory via bugbountydirectory.com, plus self-hosted `security.txt` watches. Detects added / removed / updated programs, syncs every 6h, and starts an audit from any changed target with one click.
@@ -184,6 +191,13 @@ knowledge/           playbooks + imported skills (markdown), used by the agent a
   tenancy.ts         per-user ownership checks
   engine/mail.ts     temporary-mail provider chain for IDOR account creation
   engine/idor.ts     two-account IDOR tester (auto temp-mail or provided accounts)
+  engine/report.ts   Report Writer agent (deterministic template + AI upgrade)
+  engine/hermes.ts   Hermes Agent runner (tool loop, memory, scheduled tasks)
+  activity.ts        activity tracking (page views, heartbeats, device, IP, geo)
+  agents.ts          multi-agent roster metadata
+  hermesTemplates.ts Hermes workflow templates (client-safe)
+  files.ts           document upload limits/categories/helpers
+  notify.ts          admin email notifications (Resend / SMTP / webhook / FormSubmit)
 scripts/             install-tools.sh (nuclei/subfinder), vulnlab.mjs (test lab)
 data/                runtime store (gitignored)
 render.yaml          Render blueprint
@@ -206,6 +220,12 @@ render.yaml          Render blueprint
 | `GET/POST /api/wallet` | balance, usage, top-up (demo) |
 | `GET /api/stats`, `/api/console`, `/api/inference`, `/api/tools` | dashboard, logs, LLM logs, tool availability |
 | `GET/POST /api/code-reviews` | white-box scan of a public GitHub repo |
+| `GET /api/admin/dashboard`, `GET/POST /api/admin/users` | Admin Dashboard data (users, activity, requests, audits, files, Hermes) and user actions (approve/block/unblock/remove/test-email) |
+| `POST /api/track` | client beacon: page views + 30s heartbeats with device info |
+| `GET/POST /api/files`, `GET/DELETE /api/files/[id]` | document upload, list, inline/download (sandboxed), delete |
+| `GET/POST /api/hermes`, `GET/POST /api/hermes/[id]` | Hermes Agent tasks: create, list, detail (steps), start/stop/toggle/delete |
+| `GET/POST /api/audits/[id]/report` | get / generate the bug-bounty report (AI or template) |
+| `GET /api/agents`, `GET/POST /api/feedback` | model chain, agent roster, learning stats; submit feedback on findings |
 | `GET /api/health` | health check |
 
 ## Limitations (honest list)

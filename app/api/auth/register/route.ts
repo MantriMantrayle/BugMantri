@@ -4,6 +4,7 @@ import { ADMIN_EMAIL, hashPassword, setSessionCookie } from '@/lib/auth';
 import { nowIso, uid } from '@/lib/helpers';
 import { publicUser, readJson } from '@/lib/api';
 import { notifyNewSignup } from '@/lib/notify';
+import { logActivity } from '@/lib/activity';
 import type { User } from '@/lib/types';
 
 export async function POST(req: NextRequest) {
@@ -41,6 +42,16 @@ export async function POST(req: NextRequest) {
     status: isMainAdmin ? 'active' : 'pending',
   };
   await store.insert('users', user);
+  void logActivity({
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    type: 'signup',
+    path: '/login',
+    meta: { pending: !isMainAdmin },
+    req,
+    withGeo: true,
+  });
 
   if (!isMainAdmin) {
     // Email the administrator that a signup is waiting (best effort — never blocks or fails signup).

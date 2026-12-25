@@ -1,6 +1,6 @@
 import * as store from './store';
 import { getSettings } from './settings';
-import type { Audit, Finding, InferenceLog, Severity } from './types';
+import type { Audit, Finding, FindingFeedback, InferenceLog, LlmProviderConfig, Severity, Settings } from './types';
 import { nowIso, safeJson, uid } from './helpers';
 
 export interface ChatMessage {
@@ -16,28 +16,64 @@ export interface LlmResult {
   model: string;
 }
 
+interface Candidate {
+  id: string;
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+// Ordered model chain: the primary provider (Settings → AI model), then every saved fallback
+// provider (Settings → model chain). A per-agent model override can be set in Settings.models[role].
+export function buildCandidates(s: Settings, role?: string): Candidate[] {
+  const list: Candidate[] = [];
+  const override = role && s.models && typeof s.models[role] === 'string' ? s.models[role].trim() : '';
+  const primaryModel = override || s.llm.model;
+  if (s.llm.apiKey && s.llm.baseUrl && primaryModel) {
+    list.push({ id: 'primary', label: 'primary', baseUrl: s.llm.baseUrl, apiKey: s.llm.apiKey, model: primaryModel });
+  }
+  for (const p of (s.providers || []) as LlmProviderConfig[]) {
+    if (p.enabled === false || !p.apiKey || !p.baseUrl || !p.model) continue;
+    list.push({ id: p.id, label: p.name || p.baseUrl, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model });
+  }
+  const seen = new Set<string>();
+  return list.filter((c) => {
+    const key = `${c.baseUrl.replace(/\/+$/, '')}|${c.model}|${c.apiKey.slice(-8)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function llmConfigured(userId?: string): Promise<boolean> {
   const s = await getSettings(userId);
-  return Boolean(s.llm.apiKey && s.llm.baseUrl && s.llm.model);
+  return buildCandidates(s).length > 0;
+}
+
+export async function llmStatus(userId?: string): Promise<{ configured: boolean; models: string[] }> {
+  const s = await getSettings(userId);
+  const list = buildCandidates(s);
+  return { configured: list.length > 0, models: list.map((c) => c.model) };
 }
 
 export async function llmChat(
   purpose: string,
   messages: ChatMessage[],
-  opts: { auditId?: string; userId?: string; temperature?: number; maxTokens?: number; timeoutMs?: number } = {}
+  opts: { auditId?: string; userId?: string; temperature?: number; maxTokens?: number; timeoutMs?: number; role?: string } = {}
 ): Promise<LlmResult> {
-  const s = await getSettings(opts.userId);
-  const model = s.llm.model || 'deepseek-chat';
   const started = Date.now();
+  const s = await getSettings(opts.userId);
+  const candidates = buildCandidates(s, opts.role);
 
-  const log = async (ok: boolean, error?: string, promptTokens?: number, completionTokens?: number) => {
+  const log = async (candidate: Candidate | null, ok: boolean, error?: string, promptTokens?: number, completionTokens?: number) => {
     const entry: InferenceLog = {
       id: uid(),
       at: nowIso(),
       auditId: opts.auditId,
       userId: opts.userId,
       purpose,
-      model,
+      model: candidate ? candidate.model : s.llm.model || 'none',
       promptTokens,
       completionTokens,
       ms: Date.now() - started,
@@ -51,23 +87,43 @@ export async function llmChat(
     }
   };
 
-  if (!s.llm.apiKey) {
-    await log(false, 'No API key configured');
-    return { ok: false, content: '', error: 'No LLM API key configured', ms: 0, model };
+  if (candidates.length === 0) {
+    await log(null, false, 'No API key configured');
+    return { ok: false, content: '', error: 'No LLM API key configured', ms: 0, model: s.llm.model || 'none' };
   }
 
-  const base = s.llm.baseUrl.replace(/\/+$/, '');
+  let last: LlmResult = { ok: false, content: '', error: 'No provider answered', ms: 0, model: candidates[0].model };
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const r = await attemptCandidate(c, purpose, messages, opts, log, i === 0 ? 0 : 2500);
+    if (r.ok) return r;
+    last = r;
+  }
+  return last;
+}
+
+async function attemptCandidate(
+  c: Candidate,
+  purpose: string,
+  messages: ChatMessage[],
+  opts: { temperature?: number; maxTokens?: number; timeoutMs?: number },
+  log: (candidate: Candidate | null, ok: boolean, error?: string, promptTokens?: number, completionTokens?: number) => Promise<void>,
+  retryDelayMs: number
+): Promise<LlmResult> {
+  void purpose;
+  const started = Date.now();
+  const base = c.baseUrl.replace(/\/+$/, '');
   const headers = {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${s.llm.apiKey}`,
+    Authorization: `Bearer ${c.apiKey}`,
     'X-Title': 'BugMantri',
     'HTTP-Referer': 'https://bugmantri.app',
   };
-  const timeout = opts.timeoutMs ?? 70_000;
+  const timeout = opts.timeoutMs ?? 45_000;
   try {
     // 1) OpenAI-compatible Chat Completions (TokenRouter, OpenRouter, DeepSeek, Groq, Ollama, most routers)
     const chatBody = JSON.stringify({
-      model,
+      model: c.model,
       messages,
       temperature: opts.temperature ?? 0.2,
       max_tokens: opts.maxTokens ?? 900,
@@ -83,21 +139,21 @@ export async function llmChat(
 
     let res = await fetchChat();
     let text = await res.text();
-    // Free tiers rate-limit (HTTP 429 / 503): retry twice with a short backoff
-    for (let attempt = 1; attempt <= 2 && (res.status === 429 || res.status === 503); attempt++) {
-      await new Promise((r) => setTimeout(r, 4000 * attempt));
+    // Rate limits / transient overload: wait briefly and retry once on the same provider
+    if (res.status === 429 || res.status === 503) {
+      await new Promise((r) => setTimeout(r, retryDelayMs || 3000));
       res = await fetchChat();
       text = await res.text();
     }
     let format: 'chat' | 'responses' = 'chat';
 
-    // 2) Fallback: Responses API (e.g. TokenRouter exposes /v1/responses)
+    // 2) Fallback within the provider: Responses API (e.g. TokenRouter exposes /v1/responses)
     if (res.status === 404) {
       res = await fetch(`${base}/responses`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          model,
+          model: c.model,
           input: messages.map((m) => ({ role: m.role, content: m.content })),
           max_output_tokens: opts.maxTokens ?? 900,
         }),
@@ -108,9 +164,9 @@ export async function llmChat(
     }
 
     if (!res.ok) {
-      const err = `HTTP ${res.status}: ${text.slice(0, 300)}`;
-      await log(false, err);
-      return { ok: false, content: '', error: err, ms: Date.now() - started, model };
+      const err = `HTTP ${res.status}: ${text.slice(0, 240)}`;
+      await log(c, false, err);
+      return { ok: false, content: '', error: err, ms: Date.now() - started, model: c.model };
     }
 
     let content = '';
@@ -136,8 +192,8 @@ export async function llmChat(
       } else if (Array.isArray(data.output)) {
         const parts: string[] = [];
         for (const item of data.output) {
-          for (const c of item.content || []) {
-            if (typeof c.text === 'string') parts.push(c.text);
+          for (const part of item.content || []) {
+            if (typeof part.text === 'string') parts.push(part.text);
           }
         }
         content = parts.join('');
@@ -146,12 +202,12 @@ export async function llmChat(
       completionTokens = data?.usage?.output_tokens;
     }
 
-    await log(true, undefined, promptTokens, completionTokens);
-    return { ok: true, content, ms: Date.now() - started, model };
+    await log(c, true, undefined, promptTokens, completionTokens);
+    return { ok: true, content, ms: Date.now() - started, model: c.model };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await log(false, msg);
-    return { ok: false, content: '', error: msg, ms: Date.now() - started, model };
+    await log(c, false, msg);
+    return { ok: false, content: '', error: msg, ms: Date.now() - started, model: c.model };
   }
 }
 
@@ -165,22 +221,44 @@ function extractJson<T>(content: string, fallback: T): T {
   return safeJson<T>(candidate.slice(start, end + 1), fallback);
 }
 
+// ---- Learning loop: expert feedback on past AI verdicts is distilled into few-shot guidance ----
+
+export async function feedbackExamples(userId?: string, limit = 8): Promise<string> {
+  try {
+    const all = await store.all<FindingFeedback>('feedback');
+    const mine = all.filter((f) => !userId || !f.userId || f.userId === userId).slice(-limit);
+    if (mine.length === 0) return '';
+    return mine
+      .map((f) => {
+        const verdict = f.helpful ? 'CONFIRMED true positive' : 'REJECTED as false positive';
+        const sev = f.correctSeverity ? ` (correct severity: ${f.correctSeverity})` : '';
+        const note = f.note ? ` — ${String(f.note).replace(/\s+/g, ' ').slice(0, 180)}` : '';
+        return `- ${f.findingTitle} [${f.category || 'unknown'}, reported ${f.reportedSeverity || '?'}] → expert feedback: ${verdict}${sev}${note}`;
+      })
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
 export async function analyzeScopeAI(
   text: string,
   targetUrl: string,
   userId?: string
 ): Promise<{ inScope: string[]; outOfScope: string[]; notes: string } | null> {
+  const learned = await feedbackExamples(userId);
   const r = await llmChat(
     'scope-analysis',
     [
       {
         role: 'system',
         content:
-          'You extract testing scope from bug-bounty program descriptions. Reply with ONLY JSON: {"inScope": string[], "outOfScope": string[], "notes": string}. inScope/outOfScope contain bare hostnames or wildcard domains (*.example.com) only — no URLs, no paths. Never invent domains that are not present in the text. notes is a one-line summary of testing rules (max 200 chars).',
+          'You extract testing scope from bug-bounty program descriptions. Reply with ONLY JSON: {"inScope": string[], "outOfScope": string[], "notes": string}. inScope/outOfScope contain bare hostnames or wildcard domains (*.example.com) only — no URLs, no paths. Never invent domains that are not present in the text. notes is a one-line summary of testing rules (max 200 chars).' +
+          (learned ? `\n\nLessons from previous audits (keep these patterns in mind):\n${learned}` : ''),
       },
       { role: 'user', content: `Target URL: ${targetUrl}\n\nProgram text:\n${text.slice(0, 12_000)}` },
     ],
-    { userId, maxTokens: 1500, timeoutMs: 60_000 }
+    { userId, maxTokens: 1500, timeoutMs: 60_000, role: 'scope' }
   );
   if (!r.ok) return null;
   const parsed = extractJson<{ inScope?: string[]; outOfScope?: string[]; notes?: string }>(r.content, {});
@@ -200,11 +278,13 @@ export async function triageFindingAI(
   severitySuggestion: Severity;
   summary: string;
   remediation: string;
+  model: string;
 } | null> {
   const evidence = finding.evidence
     .slice(0, 3)
     .map((e) => `--- ${e.label} ---\n${String(e.content).slice(0, 1500)}`)
     .join('\n');
+  const learned = await feedbackExamples(audit.userId);
   const r = await llmChat(
     'finding-triage',
     [
@@ -215,10 +295,12 @@ export async function triageFindingAI(
       },
       {
         role: 'user',
-        content: `Target: ${audit.targetUrl}\nFinding: ${finding.title}\nCategory: ${finding.category}\nReported severity: ${finding.severity} (CVSS ${finding.cvss})\nDescription: ${finding.description}\n\nEvidence:\n${evidence.slice(0, 6000)}`,
+        content:
+          `Target: ${audit.targetUrl}\nFinding: ${finding.title}\nCategory: ${finding.category}\nReported severity: ${finding.severity} (CVSS ${finding.cvss})\nDescription: ${finding.description}\n\nEvidence:\n${evidence.slice(0, 6000)}` +
+          (learned ? `\n\nExpert feedback from previous triage (learn from these corrections — do not repeat rejected patterns, keep confirmed ones):\n${learned}` : ''),
       },
     ],
-    { auditId: audit.id, userId: audit.userId, maxTokens: 1500, timeoutMs: 70_000 }
+    { auditId: audit.id, userId: audit.userId, maxTokens: 1500, timeoutMs: 70_000, role: 'triage' }
   );
   if (!r.ok) return null;
   const parsed = extractJson<{
@@ -240,6 +322,7 @@ export async function triageFindingAI(
       : finding.severity) as Severity,
     summary: String(parsed.summary || '').slice(0, 1200),
     remediation: String(parsed.remediation || '').slice(0, 1200),
+    model: r.model,
   };
 }
 
@@ -262,7 +345,38 @@ export async function summarizeAuditAI(audit: Audit, findings: Finding[]): Promi
         content: `Target: ${audit.targetUrl}\nScope: ${audit.scope.inScope.join(', ') || 'n/a'}\nFindings:\n${list || 'No findings'}`,
       },
     ],
-    { auditId: audit.id, userId: audit.userId, maxTokens: 1200, timeoutMs: 70_000 }
+    { auditId: audit.id, userId: audit.userId, maxTokens: 1200, timeoutMs: 70_000, role: 'summary' }
+  );
+  return r.ok && r.content.trim() ? r.content.trim() : null;
+}
+
+// Report writer agent: turns an audit + its verified findings into a submission-ready bug bounty report.
+export async function writeReportAI(audit: Audit, findings: Finding[]): Promise<string | null> {
+  const list = findings
+    .filter((f) => f.category !== 'recon')
+    .slice(0, 30)
+    .map((f) => {
+      const ev = f.evidence
+        .slice(0, 2)
+        .map((e) => `${e.label}: ${String(e.content).replace(/\s+/g, ' ').slice(0, 260)}`)
+        .join(' | ');
+      return `- [${f.severity.toUpperCase()} · CVSS ${f.cvss}] ${f.title}\n  at ${f.url || f.asset}\n  ${f.description.slice(0, 280)}\n  evidence: ${ev.slice(0, 420)}`;
+    })
+    .join('\n');
+  const r = await llmChat(
+    'report-writer',
+    [
+      {
+        role: 'system',
+        content:
+          'You are a senior bug bounty hunter writing a submission-ready vulnerability report in Markdown. Structure: "# <target> — Security Assessment Report", "## Summary", "## Scope & target", "## Findings" (one "### <severity>: <title>" section per finding with Endpoint, Description, Impact, Steps to reproduce (from the evidence only), Remediation), "## Attack chains" if any, "## Notes". Use ONLY the data provided — never invent endpoints, payloads or evidence. Be concise and professional.',
+      },
+      {
+        role: 'user',
+        content: `Target: ${audit.targetUrl}\nScope: ${audit.scope.inScope.join(', ') || 'n/a'}\nExecutive summary: ${audit.summary || 'n/a'}\nFindings:\n${list || 'No findings'}`,
+      },
+    ],
+    { auditId: audit.id, userId: audit.userId, maxTokens: 3000, timeoutMs: 100_000, role: 'report-writer' }
   );
   return r.ok && r.content.trim() ? r.content.trim() : null;
 }

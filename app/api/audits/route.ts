@@ -5,6 +5,7 @@ import { createAudit, type CreateAuditInput } from '@/lib/audits';
 import { getRunner } from '@/lib/engine/runner';
 import { ensureScheduler } from '@/lib/scheduler';
 import { userOwns } from '@/lib/tenancy';
+import { logActivity } from '@/lib/activity';
 import type { Audit, Finding } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,15 @@ export async function POST(req: NextRequest) {
   const body = await readJson<CreateAuditInput & { start?: boolean }>(req);
   try {
     const audit = await createAudit({ ...body, userId: g.user.id });
+    void logActivity({
+      userId: g.user.id,
+      email: g.user.email,
+      name: g.user.name,
+      type: 'audit_created',
+      path: `/audits/${audit.id}`,
+      meta: { auditId: audit.id, name: audit.name, targetUrl: audit.targetUrl },
+      req,
+    });
     if (body.start !== false) {
       await getRunner().start(audit.id);
     }

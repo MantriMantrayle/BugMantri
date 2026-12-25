@@ -8,8 +8,19 @@ import {
 import { Notice } from '@/components/ui';
 import { PROVIDERS, findProviderByBaseUrl } from '@/lib/providers';
 
+interface ProviderRow {
+  id: string;
+  name?: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  enabled?: boolean;
+}
+
 interface SettingsShape {
   llm: { baseUrl: string; apiKey: string; model: string };
+  providers?: ProviderRow[];
+  models?: Record<string, string>;
   proxy: { mode: 'direct' | 'single' | 'rotate'; url: string; proxies: string[]; cooldownSec: number };
   userAgent: string;
   agent: { enabled: boolean; maxSteps: number };
@@ -48,7 +59,7 @@ export default function SettingsPage() {
   useEffect(() => {
     fetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setS(d.settings))
+      .then((d) => d && setS({ ...d.settings, providers: d.settings.providers || [], models: d.settings.models || {} }))
       .catch(() => undefined);
     fetch('/api/tools')
       .then((r) => (r.ok ? r.json() : null))
@@ -113,6 +124,42 @@ export default function SettingsPage() {
       },
     });
     setTestResult(null);
+  };
+
+  const addProvider = () => {
+    if (!s) return;
+    const list = s.providers || [];
+    if (list.length >= 8) {
+      flash('Up to 8 fallback providers');
+      return;
+    }
+    setS({
+      ...s,
+      providers: [
+        ...list,
+        { id: `prov-${Date.now()}`, name: '', baseUrl: '', apiKey: '', model: '', enabled: true },
+      ],
+    });
+  };
+
+  const updateProvider = (idx: number, patch: Partial<ProviderRow>) => {
+    if (!s) return;
+    const list = [...(s.providers || [])];
+    list[idx] = { ...list[idx], ...patch };
+    setS({ ...s, providers: list });
+  };
+
+  const removeProvider = (idx: number) => {
+    if (!s) return;
+    setS({ ...s, providers: (s.providers || []).filter((_, i) => i !== idx) });
+  };
+
+  const setModelOverride = (role: string, value: string) => {
+    if (!s) return;
+    const next = { ...(s.models || {}) };
+    if (value.trim()) next[role] = value.trim();
+    else delete next[role];
+    setS({ ...s, models: next });
   };
 
   const testProxies = async (useDirect = false) => {
@@ -295,6 +342,115 @@ export default function SettingsPage() {
                   <span>{testResult.message}</span>
                 </span>
               )}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div className="row" style={{ gap: 8 }}>
+              <Brain size={16} color="#9ec1ff" />
+              <div>
+                <div className="card-title">Model chain — fallback providers (multi-model, no single-vendor lock-in)</div>
+                <div className="card-sub">
+                  Every agent tries the primary provider first, then these fallbacks in order. Rate limits, auth errors, timeouts or model-access failures roll
+                  over automatically to the next provider — so one free DeepSeek key is never a single point of failure.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="card-body col" style={{ gap: 12 }}>
+            {(s.providers || []).length === 0 && (
+              <div className="faint small">
+                No fallback providers yet. Add a second provider (e.g. Groq, Gemini, OpenRouter free, Cerebras or your own Ollama) so agents keep working when
+                the primary is rate-limited.
+              </div>
+            )}
+            {(s.providers || []).map((p, idx) => {
+              const presetId = findProviderByBaseUrl(p.baseUrl)?.id || 'custom';
+              return (
+                <div key={p.id} style={{ border: '1px solid var(--border, rgba(255,255,255,0.1))', borderRadius: 10, padding: 12 }} className="col">
+                  <div className="row-between" style={{ gap: 8, marginBottom: 8 }}>
+                    <span className="badge badge-purple">fallback {idx + 1}</span>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => removeProvider(idx)}>
+                      Remove
+                    </button>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label className="label">Provider preset</label>
+                      <select
+                        className="select"
+                        value={presetId}
+                        onChange={(e) => {
+                          const preset = PROVIDERS.find((x) => x.id === e.target.value);
+                          if (!preset) return;
+                          updateProvider(idx, {
+                            name: preset.name,
+                            baseUrl: preset.id === 'custom' ? p.baseUrl : preset.baseUrl,
+                            model: preset.defaultModel || p.model,
+                          });
+                        }}
+                      >
+                        {PROVIDERS.map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {x.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="label">Model</label>
+                      <input className="input" value={p.model} onChange={(e) => updateProvider(idx, { model: e.target.value })} placeholder="model id" />
+                    </div>
+                    <div className="field">
+                      <label className="label">Base URL</label>
+                      <input className="input" value={p.baseUrl} onChange={(e) => updateProvider(idx, { baseUrl: e.target.value })} placeholder="https://api.groq.com/openai/v1" />
+                    </div>
+                    <div className="field">
+                      <label className="label">API key</label>
+                      <input
+                        className="input"
+                        type="password"
+                        value={p.apiKey}
+                        onChange={(e) => updateProvider(idx, { apiKey: e.target.value })}
+                        placeholder="provider API key"
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div>
+              <button type="button" className="btn" onClick={addProvider}>
+                + Add fallback provider
+              </button>
+            </div>
+
+            <div>
+              <div className="label" style={{ marginBottom: 6 }}>Per-agent model overrides (optional)</div>
+              <div className="form-grid">
+                {[
+                  { role: 'triage', label: 'Verifier & triage' },
+                  { role: 'report-writer', label: 'Report writer' },
+                  { role: 'hermes', label: 'Hermes agent' },
+                  { role: 'agent', label: 'Exploit / access-control agent' },
+                ].map((r) => (
+                  <div key={r.role} className="field">
+                    <label className="label">{r.label}</label>
+                    <input
+                      className="input"
+                      value={(s.models || {})[r.role] || ''}
+                      onChange={(e) => setModelOverride(r.role, e.target.value)}
+                      placeholder="uses primary model"
+                    />
+                  </div>
+                ))}
+              </div>
+              <span className="hint">
+                Pin a specific model id per agent (applied to the primary provider). Leave empty to use the chain above. Saved with Settings.
+              </span>
             </div>
           </div>
         </div>

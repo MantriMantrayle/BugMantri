@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as store from '@/lib/store';
 import { ADMIN_EMAIL, userStatus, verifyPassword, setSessionCookie } from '@/lib/auth';
 import { publicUser, readJson } from '@/lib/api';
+import { logActivity } from '@/lib/activity';
 import type { User } from '@/lib/types';
 
 // Simple brute-force guard: too many wrong passwords for the same IP + email locks it briefly.
@@ -48,6 +49,15 @@ export async function POST(req: NextRequest) {
   if (!user || !verifyPassword(password, user)) {
     const prev = fails.get(key) || { count: 0, first: now };
     fails.set(key, { count: prev.count + 1, first: prev.first });
+    void logActivity({
+      userId: user?.id,
+      email,
+      name: user?.name,
+      type: 'login_failed',
+      path: '/login',
+      meta: { reason: user ? 'wrong-password' : 'unknown-email' },
+      req,
+    });
     return Response.json({ error: 'Invalid email or password' }, { status: 401 });
   }
   fails.delete(key);
@@ -60,12 +70,40 @@ export async function POST(req: NextRequest) {
   }
   const st = userStatus(user);
   if (st === 'pending') {
+    void logActivity({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      type: 'login_failed',
+      path: '/login',
+      meta: { reason: 'pending-approval' },
+      req,
+    });
     return Response.json({ error: 'Your account is waiting for approval from the administrator.', pending: true }, { status: 403 });
   }
   if (st === 'blocked') {
+    void logActivity({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      type: 'login_failed',
+      path: '/login',
+      meta: { reason: 'blocked' },
+      req,
+    });
     return Response.json({ error: 'Your account has been disabled by the administrator.' }, { status: 403 });
   }
   const res = NextResponse.json({ user: publicUser(user) });
   setSessionCookie(res, user.id);
+  void logActivity({
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    type: 'login',
+    path: '/login',
+    meta: { role: user.role || 'user' },
+    req,
+    withGeo: true,
+  });
   return res;
 }

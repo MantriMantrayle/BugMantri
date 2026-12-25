@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   LayoutGrid,
   ListChecks,
@@ -11,6 +11,7 @@ import {
   Terminal,
   Brain,
   FileSearch,
+  FileText,
   CalendarClock,
   RefreshCw,
   Network,
@@ -23,6 +24,8 @@ import {
   BookOpen,
   Radar,
   Users,
+  Bot,
+  Cpu,
 } from 'lucide-react';
 
 const SECTIONS = [
@@ -33,6 +36,7 @@ const SECTIONS = [
       { href: '/audits', label: 'Audits', icon: ListChecks },
       { href: '/findings', label: 'Findings', icon: ShieldAlert },
       { href: '/assets', label: 'Assets', icon: Globe },
+      { href: '/documents', label: 'Documents', icon: FileText },
       { href: '/console', label: 'Console', icon: Terminal },
       { href: '/inference', label: 'Inference', icon: Brain },
     ],
@@ -40,6 +44,7 @@ const SECTIONS = [
   {
     label: 'Automation',
     items: [
+      { href: '/hermes', label: 'Hermes Agent', icon: Bot },
       { href: '/code-reviews', label: 'Code Reviews', icon: FileSearch },
       { href: '/scheduled', label: 'Scheduled Audits', icon: CalendarClock },
       { href: '/continuous', label: 'Continuous testing', icon: RefreshCw },
@@ -51,6 +56,7 @@ const SECTIONS = [
     items: [
       { href: '/programs', label: 'Program Monitor', icon: Radar },
       { href: '/arsenal', label: 'Arsenal & Knowledge', icon: BookOpen },
+      { href: '/agents', label: 'AI & Agents', icon: Cpu },
     ],
   },
   {
@@ -58,6 +64,23 @@ const SECTIONS = [
     items: [{ href: '/settings', label: 'Settings', icon: SettingsIcon }],
   },
 ];
+
+function deviceInfo() {
+  try {
+    return {
+      screen: `${window.screen.width}x${window.screen.height}`,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      lang: navigator.language || '',
+      platform: (navigator as Navigator & { platform?: string }).platform || '',
+      cores: navigator.hardwareConcurrency || 0,
+      memory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 0,
+      ua: navigator.userAgent || '',
+    };
+  } catch {
+    return {};
+  }
+}
 
 export default function Shell({
   user,
@@ -69,7 +92,7 @@ export default function Shell({
   const isAdmin = user.role === 'admin';
   const sections = SECTIONS.map((sec) =>
     sec.label === 'Account' && isAdmin
-      ? { ...sec, items: [{ href: '/admin', label: 'Admin · Users', icon: Users }, ...sec.items] }
+      ? { ...sec, items: [{ href: '/admin', label: 'Admin Dashboard', icon: Users }, ...sec.items] }
       : sec
   );
   const pathname = usePathname();
@@ -77,6 +100,7 @@ export default function Shell({
   const [collapsed, setCollapsed] = useState(false);
   const [wallet, setWallet] = useState<number | null>(null);
   const [running, setRunning] = useState(0);
+  const visibleSince = useRef<number>(Date.now());
 
   useEffect(() => {
     fetch('/api/stats')
@@ -88,6 +112,41 @@ export default function Shell({
         }
       })
       .catch(() => undefined);
+  }, [pathname]);
+
+  // Activity tracking for the admin dashboard: page views + active screen time + device info.
+  useEffect(() => {
+    const send = (payload: Record<string, unknown>) => {
+      try {
+        void fetch('/api/track', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, device: deviceInfo() }),
+          keepalive: true,
+        }).catch(() => undefined);
+      } catch {
+        /* ignore */
+      }
+    };
+    visibleSince.current = Date.now();
+    send({ type: 'page', path: pathname });
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') visibleSince.current = Date.now();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      const seconds = Math.min(85, Math.max(0, Math.round((now - visibleSince.current) / 1000)));
+      if (seconds <= 0) return;
+      visibleSince.current = now;
+      send({ type: 'heartbeat', path: pathname, seconds });
+    }, 30_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(timer);
+    };
   }, [pathname]);
 
   const logout = async () => {
@@ -159,7 +218,7 @@ export default function Shell({
             <div className="user-avatar">{initials}</div>
             <div className="user-chip-text">
               <div className="user-chip-name">{user.name}</div>
-              <div className="user-chip-sub">Free plan · BYO LLM</div>
+              <div className="user-chip-sub">{isAdmin ? 'Administrator' : 'Free plan · BYO LLM'}</div>
             </div>
             <button type="button" className="logout-btn" title="Sign out" onClick={logout}>
               <LogOut size={14} />

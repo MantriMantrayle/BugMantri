@@ -45,8 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const r = await triageFindingAI(finding, audit);
     if (!r) return Response.json({ error: 'The model did not return a usable response. Check the key/model in Settings.' }, { status: 502 });
-    const settings = await getSettings(g.user.id);
-    const ai = { ...r, triagedAt: nowIso(), model: settings.llm.model };
+    const ai = { ...r, triagedAt: nowIso() };
     const updated = await store.update<Finding>('findings', id, { ai, status: finding.status === 'open' ? 'triaged' : finding.status });
     return Response.json({ finding: updated });
   }

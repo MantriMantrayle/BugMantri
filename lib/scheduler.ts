@@ -4,6 +4,7 @@ import { nowIso } from './helpers';
 import { getRunner } from './engine/runner';
 import { buildScope, defaultAuditOptions, normalizeTargetUrl } from './audits';
 import { syncAllPrograms } from './programs';
+import { hermesTick } from './engine/hermes';
 
 const PROGRAM_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
 
@@ -38,6 +39,8 @@ export async function tick(): Promise<void> {
     }
 
     const schedules = await store.all<Schedule>('schedules');
+    // Scheduled Hermes Agent background tasks
+    void hermesTick().catch((err) => console.error('[scheduler] hermes tick failed', err));
     const now = Date.now();
     for (const s of schedules) {
       if (!s.enabled) continue;

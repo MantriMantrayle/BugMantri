@@ -18,6 +18,8 @@ import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
 import { getWallet, saveWallet } from '../wallet';
 import { loadLegacyOwnerId } from '../tenancy';
+import { buildTemplateReport } from './report';
+import { logActivity } from '../activity';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -162,6 +164,12 @@ export class Runner {
 
       log('phase', `Audit "${auditInput.name}" started — target ${auditInput.targetUrl}`);
       log('info', `In-scope: ${scope.inScope.join(', ')}${scope.outOfScope.length ? ` | Out-of-scope: ${scope.outOfScope.join(', ')}` : ''}`);
+      void logActivity({
+        userId: auditInput.userId,
+        type: 'audit_started',
+        path: `/audits/${auditId}`,
+        meta: { auditId, name: auditInput.name, targetUrl: auditInput.targetUrl, trigger: auditInput.trigger || 'manual' },
+      });
 
       const settings = await getSettings(auditInput.userId);
       const proxyCfg = settings.proxy || { mode: 'direct', url: '', proxies: [], cooldownSec: 120 };
@@ -361,7 +369,14 @@ export class Runner {
             if (aborted()) break;
             const r = await triageFindingAI(f, auditInput);
             if (r) {
-              f.ai = { ...r, triagedAt: nowIso(), model: settings.llm.model };
+              f.ai = {
+                verdict: r.verdict,
+                severitySuggestion: r.severitySuggestion,
+                summary: r.summary,
+                remediation: r.remediation,
+                triagedAt: nowIso(),
+                model: r.model,
+              };
               await store.update<Finding>('findings', f.id, { ai: f.ai });
               bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
               log('ai', `AI verdict for "${f.title}": ${r.verdict} → ${r.severitySuggestion}`);
@@ -384,6 +399,19 @@ export class Runner {
           }
         } else {
           log('info', 'LLM not configured — skipping AI triage. Add a DeepSeek/OpenRouter-compatible key in Settings.');
+        }
+      }
+
+      // 5b. Report writer agent — submission-ready draft saved with the audit (AI rewrite is on demand)
+      if (!aborted()) {
+        await patchAudit({ phase: 'Report writer', progress: 97 });
+        log('phase', '▶ Report writer — drafting the bug bounty report');
+        try {
+          const report = buildTemplateReport({ ...auditInput, scope, summary: summaryText }, findings);
+          await patchAudit({ report, reportAt: nowIso(), reportEngine: 'template' });
+          log('info', `Report drafted (${report.length} chars) — open the audit to upgrade it with AI or download it`);
+        } catch (err) {
+          log('error', `Report writer failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
 
@@ -412,6 +440,19 @@ export class Runner {
         summary: summaryText,
       });
       if (rotator) log('info', `Proxy rotation summary: ${rotator.summary()}`);
+      void logActivity({
+        userId: auditInput.userId,
+        type: 'audit_finished',
+        path: `/audits/${auditId}`,
+        meta: {
+          auditId,
+          name: auditInput.name,
+          targetUrl: auditInput.targetUrl,
+          status: finalStatus,
+          findings: findings.length,
+          requests: http.requestCount,
+        },
+      });
       log(
         finalStatus === 'completed' ? 'done' : 'info',
         finalStatus === 'completed'

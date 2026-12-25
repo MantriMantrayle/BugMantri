@@ -1,4 +1,4 @@
-import type { ProxyConfig, Settings } from './types';
+import type { LlmProviderConfig, ProxyConfig, Settings } from './types';
 import * as store from './store';
 import { loadLegacyOwnerId } from './tenancy';
 
@@ -30,7 +30,41 @@ function defaultsFor(isOwner: boolean): Settings {
     userAgent: DEFAULT_USER_AGENT,
     agent: { enabled: true, maxSteps: 3 },
     captcha: { enabled: true, provider: 'local', apiKey: '', baseUrl: 'https://2captcha.com' },
+    providers: [],
+    models: {},
   };
+}
+
+export const MAX_PROVIDERS = 8;
+
+export function normalizeProviders(raw: unknown): LlmProviderConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LlmProviderConfig[] = [];
+  for (const item of raw.slice(0, MAX_PROVIDERS)) {
+    const p = (item && typeof item === 'object' ? item : {}) as Partial<LlmProviderConfig>;
+    const baseUrl = typeof p.baseUrl === 'string' ? p.baseUrl.trim() : '';
+    const apiKey = typeof p.apiKey === 'string' ? p.apiKey.trim() : '';
+    const model = typeof p.model === 'string' ? p.model.trim() : '';
+    if (!baseUrl || !apiKey || !model) continue;
+    out.push({
+      id: typeof p.id === 'string' && p.id ? p.id : `prov-${out.length + 1}`,
+      name: typeof p.name === 'string' ? p.name.trim().slice(0, 60) : undefined,
+      baseUrl,
+      apiKey,
+      model,
+      enabled: p.enabled !== false,
+    });
+  }
+  return out;
+}
+
+export function normalizeModels(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim()) out[k.slice(0, 40)] = v.trim().slice(0, 120);
+  }
+  return out;
 }
 
 export const DEFAULT_SETTINGS: Settings = defaultsFor(true);
@@ -77,6 +111,8 @@ function merge(stored: Partial<Settings> | undefined, isOwner: boolean): Setting
       apiKey: typeof stored.captcha?.apiKey === 'string' ? stored.captcha.apiKey : '',
       baseUrl: typeof stored.captcha?.baseUrl === 'string' && stored.captcha.baseUrl ? stored.captcha.baseUrl : 'https://2captcha.com',
     },
+    providers: normalizeProviders(stored.providers),
+    models: normalizeModels(stored.models),
   };
 }
 
@@ -129,6 +165,8 @@ export async function saveSettings(userId: string, next: Settings): Promise<Sett
       apiKey: (next.captcha?.apiKey || '').trim(),
       baseUrl: (next.captcha?.baseUrl || '').trim() || 'https://2captcha.com',
     },
+    providers: normalizeProviders(next.providers),
+    models: normalizeModels(next.models),
   };
   await upsertSettings(userId || owner || 'default', normalized);
   return normalized;
