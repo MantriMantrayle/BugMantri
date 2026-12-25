@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface ExecResult {
   cmd: string;
@@ -110,8 +112,18 @@ const toolCache = new Map<string, boolean>();
 
 export async function hasTool(name: string): Promise<boolean> {
   if (toolCache.has(name)) return toolCache.get(name)!;
-  const r = await execCmd('bash', ['-lc', `command -v ${shellQuote(name)} >/dev/null 2>&1`], { timeoutMs: 4000 });
-  const ok = r.code === 0;
+  // Use a non-login shell so the process PATH (e.g. ./bin added by the start command) is preserved.
+  const r = await execCmd('bash', ['-c', `command -v ${shellQuote(name)} >/dev/null 2>&1`], { timeoutMs: 4000 });
+  let ok = r.code === 0;
+  if (!ok) {
+    // Also look in the bundled ./bin directory (install-tools.sh target) even if PATH was not extended.
+    try {
+      const bundled = path.join(process.cwd(), 'bin', name);
+      if (fs.existsSync(bundled)) ok = true;
+    } catch {
+      /* ignore */
+    }
+  }
   toolCache.set(name, ok);
   return ok;
 }

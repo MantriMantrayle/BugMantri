@@ -1,4 +1,6 @@
 import type { CheckContext, CheckModule } from '../context';
+import fs from 'node:fs';
+import path from 'node:path';
 import { execCmd, hasTool } from '../exec';
 import type { Severity } from '../../types';
 
@@ -42,7 +44,10 @@ export const nucleiModule: CheckModule = {
       '-no-color',
     ];
     ctx.log('cmd', `nuclei ${args.map((a) => (a.includes(' ') ? `'${a}'` : a)).join(' ')}`);
-    const res = await execCmd('nuclei', args, { timeoutMs: 240_000, signal: ctx.signal });
+    // Prefer the bundled binary in ./bin when present (install-tools.sh target)
+    const bundled = path.join(process.cwd(), 'bin', 'nuclei');
+    const nucleiBin = fs.existsSync(bundled) ? bundled : 'nuclei';
+    const res = await execCmd(nucleiBin, args, { timeoutMs: 240_000, signal: ctx.signal });
     if (res.stderr) ctx.log('out', res.stderr.slice(0, 600));
     const lines = res.stdout.split('\n').filter(Boolean);
     ctx.log('info', `Nuclei finished with ${lines.length} result line(s)`);
