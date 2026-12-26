@@ -74,6 +74,11 @@ export default function FindingPanel({
             <span className="badge">{CATEGORY_LABELS[finding.category] || finding.category}</span>
             <span className="badge">CVSS {finding.cvss.toFixed(1)}</span>
             <span className="badge">{finding.confidence} confidence</span>
+            <span className="badge">{finding.collector === 'browser' ? 'browser evidence' : 'HTTP-client evidence'}</span>
+            <span className="badge">{finding.responseSource === 'edge-challenge' ? 'edge challenge' : 'APP response'}</span>
+            {finding.hypothesis && <span className="badge badge-warn">hypothesis</span>}
+            {finding.emit === false && <span className="badge badge-critical">held · emit:false</span>}
+            {finding.verifier?.verdict === 'needs-review' && <span className="badge badge-warn">needs-review</span>}
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
             <X size={16} />
@@ -91,7 +96,13 @@ export default function FindingPanel({
             </div>
           )}
           <div className="faint small" style={{ marginTop: 6 }}>
-            Found {formatDate(finding.createdAt)} · technique <span className="mono">{finding.technique}</span>
+            Found {formatDate(finding.createdAt)} · kind <span className="mono">{finding.kind || finding.category}</span> · technique <span className="mono">{finding.technique}</span>
+          </div>
+          <div className="row wrap small faint" style={{ gap: 8, marginTop: 6 }}>
+            <span>impact demonstrated: <strong style={{ color: finding.impactDemonstrated ? '#8fdd9f' : 'var(--text-2)' }}>{finding.impactDemonstrated ? 'yes' : 'no'}</strong></span>
+            <span>· duplicate check: <strong>{finding.duplicateCheck || 'no-match'}</strong></span>
+            {(finding.reproductions || 0) > 0 && <span>· reproductions: <strong>{finding.reproductions}</strong></span>}
+            {finding.emit === false && <span style={{ color: '#f0a6a6' }}>· held by verifier — not counted/emitted in reports</span>}
           </div>
         </div>
 
@@ -153,6 +164,8 @@ export default function FindingPanel({
               </div>
               <div className="row wrap" style={{ gap: 8 }}>
                 <span className="badge">Suggested severity: {finding.ai.severitySuggestion}</span>
+                {finding.verifier?.applied === 'downgraded-one-band' && <span className="badge badge-warn">downgraded one band (needs-review)</span>}
+                {finding.verifier?.applied === 'held' && <span className="badge badge-critical">held · emit:false (false-positive)</span>}
                 <span className="faint small">
                   {finding.ai.model} · {formatDate(finding.ai.triagedAt)}
                 </span>
@@ -180,11 +193,18 @@ export default function FindingPanel({
               <div className="row-between">
                 <strong style={{ fontSize: 12.5 }}>Evidence re-verification</strong>
                 <span className={`badge ${finding.reverify.ok ? 'badge-ok' : 'badge-warn'}`}>
-                  {finding.reverify.ok ? 'marker still present' : 'inconclusive'}
+                  {finding.reverify.ok ? 'confirmed (marker matched)' : finding.reverify.outcome === 'failed' ? 'failed' : 'inconclusive'}
                 </span>
               </div>
               <div className="small" style={{ lineHeight: 1.55 }}>{finding.reverify.note}</div>
-              <div className="faint small">{formatDate(finding.reverify.at)}</div>
+              {finding.reverify.markerChecked && (
+                <div className="faint small mono">marker checked: {finding.reverify.markerChecked}</div>
+              )}
+              <div className="faint small">
+                {formatDate(finding.reverify.at)}
+                {finding.reverify.collector ? ` · collector: ${finding.reverify.collector}` : ''}
+                {finding.reverify.responseSource ? ` · response source: ${finding.reverify.responseSource}` : ''}
+              </div>
             </div>
           </div>
         )}
@@ -245,9 +265,52 @@ export default function FindingPanel({
           </div>
         </div>
 
+        {finding.preconditions && finding.preconditions.length > 0 && (
+          <div>
+            <div className="label" style={{ marginBottom: 6 }}>Preconditions (evidence-first gate)</div>
+            <div className="col" style={{ gap: 6 }}>
+              {finding.preconditions.map((p, i) => (
+                <div key={`${p.name}-${i}`} className="evidence-block">
+                  <div className="evidence-label">
+                    <span className="row" style={{ gap: 6 }}>
+                      <span className={`badge ${p.status === 'verified' ? 'badge-ok' : p.status === 'failed' ? 'badge-critical' : 'badge-warn'}`}>{p.status}</span>
+                      <span>{p.name}</span>
+                    </span>
+                  </div>
+                  {p.evidence && <div className="evidence-pre" style={{ whiteSpace: 'pre-wrap' }}>{p.evidence}</div>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {finding.chain && (
           <div>
-            <div className="label" style={{ marginBottom: 6 }}>Chain — combined from</div>
+            <div className="label" style={{ marginBottom: 6 }}>
+              Chain {finding.chain.kind ? `(${finding.chain.kind})` : ''} — combined from
+            </div>
+            {finding.chain.steps && finding.chain.steps.length > 0 && (
+              <div className="small" style={{ lineHeight: 1.55, marginBottom: 8 }}>
+                {finding.chain.steps.map((st, i) => (
+                  <div key={i}>{i + 1}. {st}</div>
+                ))}
+              </div>
+            )}
+            {finding.chain.links && finding.chain.links.length > 0 && (
+              <div className="col" style={{ gap: 6, marginBottom: 8 }}>
+                {finding.chain.links.map((l, i) => (
+                  <div key={i} className="evidence-block">
+                    <div className="evidence-label">
+                      <span className="row" style={{ gap: 6 }}>
+                        <span className={`badge ${l.preconditionStatus === 'verified' ? 'badge-ok' : l.preconditionStatus === 'failed' ? 'badge-critical' : 'badge-warn'}`}>{l.preconditionStatus}</span>
+                        <span>{l.role}: {l.primitive}</span>
+                      </span>
+                    </div>
+                    {l.evidence && <div className="evidence-pre" style={{ whiteSpace: 'pre-wrap' }}>{l.evidence}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="col" style={{ gap: 6 }}>
               {(finding.chain.from || []).map((fid, i) => (
                 <div key={fid} className="evidence-block">
@@ -325,6 +388,17 @@ export default function FindingPanel({
                     <CheckCircle2 size={11} style={{ opacity: openEvidence === i ? 1 : 0.2 }} />
                   </span>
                 </div>
+                {(ev.collector || ev.responseSource || ev.bodySha256 || ev.status) && (
+                  <div className="faint small row wrap" style={{ gap: 8, padding: '4px 10px' }}>
+                    {ev.kind && <span>kind: {ev.kind}</span>}
+                    {ev.collector && <span>collector: {ev.collector}</span>}
+                    {ev.responseSource && <span>response source: {ev.responseSource}</span>}
+                    {ev.status && <span>HTTP {ev.status}</span>}
+                    {ev.bodySha256 && <span className="mono">sha256: {ev.bodySha256.slice(0, 16)}…</span>}
+                    {ev.bodyLength !== undefined && <span>{ev.bodyLength} bytes</span>}
+                    {ev.domMarker && <span>DOM marker: “{ev.domMarker.slice(0, 48)}”</span>}
+                  </div>
+                )}
                 {openEvidence === i && <pre className="evidence-pre">{ev.content}</pre>}
               </div>
             ))}

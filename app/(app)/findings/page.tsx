@@ -149,11 +149,15 @@ function FindingsView() {
                       <td>
                         <div className="row wrap" style={{ gap: 4 }}>
                           {f.ai && <span className="badge badge-purple">AI: {f.ai.verdict}</span>}
+                          {f.hypothesis && <span className="badge badge-warn">hypothesis</span>}
+                          {f.emit === false && <span className="badge badge-critical">held · not emitted</span>}
+                          {f.verifier?.verdict === 'needs-review' && <span className="badge badge-warn">needs-review</span>}
                           {f.duplicate?.local && <span className="badge badge-warn">seen before</span>}
                           {f.duplicate && !f.duplicate.local && f.duplicate.matches.length > 0 && (
                             <span className="badge badge-warn">{f.duplicate.matches.length} refs</span>
                           )}
                           {f.chain && <span className="badge badge-critical">chain</span>}
+                          {f.category === 'chain' && f.chain?.kind && <span className="badge">{f.chain.kind}</span>}
                         </div>
                       </td>
                       <td className="faint small">{formatDate(f.createdAt)}</td>

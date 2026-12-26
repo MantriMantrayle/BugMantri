@@ -4,6 +4,7 @@ import { guard, readJson } from '@/lib/api';
 import { checkDuplicate } from '@/lib/engine/duplicate';
 import { reverifyFinding } from '@/lib/engine/reverify';
 import { triageFindingAI, llmConfigured } from '@/lib/llm';
+import { applyTriageAndPolicy } from '@/lib/engine/policy';
 import { getSettings } from '@/lib/settings';
 import { nowIso } from '@/lib/helpers';
 import type { Audit, Finding } from '@/lib/types';
@@ -33,7 +34,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   if (body.action === 'duplicate-check') {
     const dup = await checkDuplicate(finding, audit);
-    const updated = await store.update<Finding>('findings', id, { duplicate: dup });
+    const duplicateCheck: Finding['duplicateCheck'] = dup.status || (dup.local || dup.matches.length ? 'match' : dup.searched ? 'no-match' : 'searched');
+    const tags = [...new Set([...(finding.tags || []), ...(duplicateCheck === 'match' ? ['possible-duplicate'] : [])])];
+    const updated = await store.update<Finding>('findings', id, { duplicate: dup, duplicateCheck, tags });
     return Response.json({ finding: updated });
   }
 
@@ -52,8 +55,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const r = await triageFindingAI(finding, audit);
     if (!r) return Response.json({ error: 'The model did not return a usable response. Check the key/model in Settings.' }, { status: 502 });
-    const ai = { ...r, triagedAt: nowIso() };
-    const updated = await store.update<Finding>('findings', id, { ai, status: finding.status === 'open' ? 'triaged' : finding.status });
+    // Verifier gate (§6): false-positive → emit:false; needs-review → downgrade one band.
+    const gated = applyTriageAndPolicy(finding, audit, r, nowIso);
+    const patch = { ...gated.patch, status: finding.status === 'open' && gated.patch.emit !== false ? 'triaged' : gated.patch.status };
+    const updated = await store.update<Finding>('findings', id, patch);
     return Response.json({ finding: updated });
   }
 

@@ -13,3 +13,4 @@ next-env.d.ts
 bin/
 
 nuclei-templates/
+.test-build/

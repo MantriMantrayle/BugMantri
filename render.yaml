@@ -1,19 +1,22 @@
 services:
   - type: web
     name: bugmantri
-    runtime: node
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     plan: free
-    buildCommand: (bash scripts/install-tools.sh || true) && npm install && npm run build
-    startCommand: PATH="$PATH:./bin" npm run start
     healthCheckPath: /api/health
+    autoDeploy: true
     envVars:
-      - key: NODE_VERSION
-        value: 22.23.2
       - key: SESSION_SECRET
         generateValue: true
-      - key: LLM_BASE_URL
+      - key: DATABASE_URL
+        sync: false
+      - key: LLM_API_BASE
         sync: false
       - key: LLM_API_KEY
         sync: false
       - key: LLM_MODEL
         sync: false
+      - key: BROWSER_COLLECTOR
+        value: auto

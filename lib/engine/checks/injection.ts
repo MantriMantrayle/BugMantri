@@ -35,7 +35,7 @@ export const xssModule: CheckModule = {
         const url = withParam(param, payload);
         if (!url) continue;
         tested++;
-        const res = await ctx.http.request(url, { headers: { Accept: 'text/html' } });
+        const res = await ctx.capture(url, { headers: { Accept: 'text/html' } });
         if (res.status === 0) continue;
         // Only HTML/XML responses execute reflected markup; JSON or plain-text reflection is not XSS
         const ct = (res.headers['content-type'] || '').toLowerCase();
@@ -93,7 +93,7 @@ export const sqliModule: CheckModule = {
       const original = new URL(param.url).searchParams.get(param.name) ?? '1';
       let baselineBody = baselineCache.get(param.url);
       if (baselineBody === undefined) {
-        const base = await ctx.http.request(param.url, {});
+        const base = await ctx.capture(param.url, {});
         baselineBody = base.body || '';
         baselineCache.set(param.url, baselineBody);
       }
@@ -101,7 +101,7 @@ export const sqliModule: CheckModule = {
       for (const suffix of ["'", '"']) {
         const url = withParam(param, `${original}${suffix}`);
         if (!url) continue;
-        const res = await ctx.http.request(url, {});
+        const res = await ctx.capture(url, {});
         if (res.status === 0) continue;
         const m = res.body.match(SQL_ERROR_RE);
         if (m && !SQL_ERROR_RE.test(baselineBody)) {
@@ -159,7 +159,7 @@ export const redirectModule: CheckModule = {
       try {
         const u = new URL(c.url.split('?')[0]);
         u.searchParams.set(c.name, evil);
-        const res = await ctx.http.request(u.toString(), { follow: false, headers: { Accept: 'text/html' } });
+        const res = await ctx.capture(u.toString(), { follow: false, headers: { Accept: 'text/html' } });
         if (res.status === 0) continue;
         const location = res.headers['location'] || '';
         const jsRedirect = /(?:window\.location(?:\.href)?|location\.replace\(|location\.assign\()\s*=?\s*\(?\s*["'][^"']*evil\.example/i.test(res.body);
@@ -216,7 +216,7 @@ export const traversalModule: CheckModule = {
       for (const payload of TRAVERSAL_PAYLOADS.slice(0, 2)) {
         const url = withParam(param, payload);
         if (!url) continue;
-        const res = await ctx.http.request(url, {});
+        const res = await ctx.capture(url, {});
         if (res.status === 0) continue;
         if (/root:[x*]:0:0|daemon:[x*]:1:1|nobody:[x*]:65534|\[extensions\]\s*\n\s*\[mci extensions\]/i.test(res.body)) {
           await ctx.addFinding({
@@ -232,6 +232,7 @@ export const traversalModule: CheckModule = {
             remediation: 'Resolve and canonicalise the path, then confirm it stays inside the allowed directory; never pass user input directly to file APIs.',
             confidence: 'confirmed',
             verified: true,
+            impactDemonstrated: true,
             evidence: [
               { label: 'Curl command (reproduce)', content: res.cmd },
               { label: 'Leaked file snippet', content: res.body.slice(0, 500) },

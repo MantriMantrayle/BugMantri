@@ -20,7 +20,7 @@ function stripTags(s: string): string {
   return s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
 }
 
-async function webSearch(query: string): Promise<DuplicateMatch[]> {
+async function webSearch(query: string): Promise<{ ok: boolean; matches: DuplicateMatch[] }> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   try {
     const res = await fetch(url, {
@@ -30,7 +30,7 @@ async function webSearch(query: string): Promise<DuplicateMatch[]> {
       },
       signal: AbortSignal.timeout(9000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { ok: false, matches: [] };
     const html = await res.text();
     const matches: DuplicateMatch[] = [];
     const re = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -43,9 +43,9 @@ async function webSearch(query: string): Promise<DuplicateMatch[]> {
       seen.add(link);
       matches.push({ title: title.slice(0, 140), url: link });
     }
-    return matches;
+    return { ok: true, matches };
   } catch {
-    return [];
+    return { ok: false, matches: [] };
   }
 }
 
@@ -83,11 +83,15 @@ export async function checkDuplicate(finding: Finding, audit: Audit): Promise<Du
   let matches: DuplicateMatch[] = [];
   let searched = false;
   let note = '';
+  let searchOk = false;
 
   if (query) {
-    matches = await webSearch(query);
-    searched = matches.length > 0;
-    if (!searched) note = 'No public matches returned (search engine gave no results or rate-limited the query).';
+    const result = await webSearch(query);
+    searchOk = result.ok;
+    matches = result.matches;
+    searched = result.ok;
+    if (!result.ok) note = 'Public search failed or was rate-limited (searched, but could not check) — verify manually.';
+    else if (matches.length === 0) note = 'Public search returned no matches.';
     // Prefer known disclosure sources at the top
     matches.sort((a, b) => {
       const score = (u: string) => (/hackerone|bugcrowd|intigriti|github\.com\/advisories|nvd\.nist|cve\.org/i.test(u) ? 0 : 1);
@@ -97,10 +101,13 @@ export async function checkDuplicate(finding: Finding, audit: Audit): Promise<Du
     note = 'Duplicate search is only run for vulnerability findings.';
   }
 
+  const status: 'searched' | 'match' | 'no-match' = localMatch || matches.length > 0 ? 'match' : query && searchOk ? 'no-match' : 'searched';
+
   return {
     checkedAt,
     query,
     searched,
+    status,
     matches,
     local: localMatch
       ? { findingId: localMatch.id, auditId: localMatch.auditId, title: localMatch.title }

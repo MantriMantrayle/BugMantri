@@ -21,7 +21,7 @@ export const csrfModule: CheckModule = {
       return;
     }
 
-    const landing = await ctx.http.request(ctx.targetUrl, { headers: { Accept: 'text/html' } });
+    const landing = await ctx.capture(ctx.targetUrl, { headers: { Accept: 'text/html' } });
     const cookies = landing.setCookies || [];
     const hasSessionCookie = cookies.length > 0;
     const weakCookie = cookies.some((raw) => {

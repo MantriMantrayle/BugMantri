@@ -73,9 +73,9 @@ export const accessModule: CheckModule = {
     for (const c of candidates) {
       if (ctx.signal.aborted || tested >= 6) break;
       tested++;
-      const orig = await ctx.http.request(c.url, { headers: { Accept: 'application/json, text/html;q=0.9, */*;q=0.8' } });
+      const orig = await ctx.capture(c.url, { headers: { Accept: 'application/json, text/html;q=0.9, */*;q=0.8' } });
       if (orig.status !== 200 || !orig.body || orig.body.length < 30) continue;
-      const resp = await ctx.http.request(c.variant, { headers: { Accept: 'application/json, text/html;q=0.9, */*;q=0.8' } });
+      const resp = await ctx.capture(c.variant, { headers: { Accept: 'application/json, text/html;q=0.9, */*;q=0.8' } });
       if (resp.status !== 200 || !resp.body || resp.body.length < 30) continue;
       if (orig.body.trim() === resp.body.trim()) continue;
       // Only flag endpoints that look like they return a record/object and are likely unauthenticated.

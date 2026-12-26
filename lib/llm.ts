@@ -434,6 +434,17 @@ export async function analyzeScopeAI(
   };
 }
 
+/** Evidence-first hard gates (v2) applied by the verifier/triage model. */
+export const EVIDENCE_FIRST_RULES =
+  'EVIDENCE-FIRST HARD GATES (a finding that fails a gate is not emitted):\n' +
+  '1) Evidence only counts when it came from the application (an APP 2xx response) — never from an edge/WAF/bot-protection challenge page (DataDome, Cloudflare, Akamai, Imperva, Fastly challenge, 403/429/503 block page).\n' +
+  '2) Impact is claimed only to the extent it was demonstrated in a browser/PoC: real browser PoC, real session, readable body. Header-only or curl-only evidence is a hypothesis at most; undemonstrated impact caps at 6.5 / Medium.\n' +
+  '3) Never chain findings by URL or host coincidence; a chain needs an explicit verified exploit path, declared links and precondition statuses; any unverified link is a hypothesis capped at Medium.\n' +
+  '4) Every precondition must be VERIFIED; if a precondition cannot be verified the finding is a hypothesis (label it) and severity is capped.\n' +
+  '5) Critical requires the full chain reproduced end-to-end at least twice with an end-to-end browser PoC; never Critical when the verifier says needs-review or false-positive.\n' +
+  'Kill list (answer false-positive / needs-review): only evidence is a WAF challenge/403 page; missing security headers from a challenge page or where CSP has frame-ancestors; CORS reflection on a 403 challenge; ACAO:* + ACAC:true presented as credentialed; null-origin CORS without a browser PoC; TLS expiry >7 days on an auto-renewing ACME cert; datadome/anti-bot cookie missing HttpOnly as "session risk"; chain by URL coincidence; missing HttpOnly/Secure alone without demonstrated impact.\n' +
+  'Verdicts: "true-positive" or "likely-true-positive" only when the APP evidence and demonstrated impact satisfy the gates. "needs-review" when preconditions cannot be verified (the pipeline will downgrade one band and label it). "false-positive" when a hard gate fails (the pipeline will hold it, emit:false). Never invent proof; default answer is no finding.';
+
 export async function triageFindingAI(
   finding: Finding,
   audit: Audit
@@ -455,12 +466,14 @@ export async function triageFindingAI(
       {
         role: 'system',
         content:
-          'You are a senior penetration-testing triager. Verify the finding strictly from the evidence provided. Do not invent proof. Reply with ONLY JSON: {"verdict":"true-positive"|"likely-true-positive"|"false-positive"|"needs-review","severitySuggestion":"critical"|"high"|"medium"|"low"|"info","summary":"2-3 sentence plain-English explanation of the issue and impact","remediation":"concrete fix steps"}.',
+          'You are BugMantri, an autonomous bug-bounty analyst and senior penetration-testing triager for Bugcrowd-style programs. You turn raw HTTP observations into findings; your default answer is "no finding". A false positive costs more than a miss. Never describe impact you did not demonstrate.\n\n' +
+          EVIDENCE_FIRST_RULES +
+          '\n\nReply with ONLY JSON: {"verdict":"true-positive"|"likely-true-positive"|"false-positive"|"needs-review","severitySuggestion":"critical"|"high"|"medium"|"low"|"info","summary":"2-3 sentence plain-English explanation of the issue and impact, state which preconditions are verified/unverified","remediation":"concrete fix steps"}.',
       },
       {
         role: 'user',
         content:
-          `Target: ${audit.targetUrl}\nFinding: ${finding.title}\nCategory: ${finding.category}\nReported severity: ${finding.severity} (CVSS ${finding.cvss})\nDescription: ${finding.description}\n\nEvidence:\n${evidence.slice(0, 6000)}` +
+          `Target: ${audit.targetUrl}\nFinding: ${finding.title}\nKind: ${finding.kind || finding.category}\nCategory: ${finding.category}\nReported severity: ${finding.severity} (CVSS ${finding.cvss}${finding.cvssVector ? ` ${finding.cvssVector}` : ''})\nCollector: ${finding.collector || 'http-client'}\nResponse source: ${finding.responseSource || 'app'}\nImpact demonstrated: ${finding.impactDemonstrated ? 'yes' : 'no'}\nHypothesis: ${finding.hypothesis ? 'yes' : 'no'}\nReproductions: ${finding.reproductions ?? 0}\nPreconditions: ${(finding.preconditions || []).map((p) => `${p.name}=${p.status}${p.evidence ? ` (${p.evidence})` : ''}`).join('; ') || 'none supplied'}\nDescription: ${finding.description}\n\nEvidence:\n${evidence.slice(0, 6000)}` +
           (learned ? `\n\nExpert feedback from previous triage (learn from these corrections — do not repeat rejected patterns, keep confirmed ones):\n${learned}` : ''),
       },
     ],
@@ -676,6 +689,7 @@ export async function chainAnalysisAI(audit: Audit, findings: Finding[]): Promis
           '1) Build exploitation CHAINS that combine findings into a higher-severity real-world impact: low→medium/high/critical, medium→high/critical, high→critical. Think like a professional attacker: authentication bypass, account takeover (ato), RCE, data theft, cloud takeover, CSRF + state change, XSS + cookie/session, IDOR + PII, exposed secrets + login, open redirect + OAuth/token, CORS + credentialed data, directory listing + secrets, SSRF + metadata, SSTI + RCE, misconfiguration + injection, info leak + chaining.\n' +
           '2) Suggest "next_steps": concrete follow-up tests that could uncover rare, high-impact bugs for THIS exact target based on the observed findings/endpoints — e.g. SSTI→RCE, unauthenticated IDOR enumeration, DOM XSS→one-click ATO, JWT/OAuth flaws, prototype pollution, GraphQL IDOR/batching, HTTP request smuggling/cache poisoning, file-upload RCE, race conditions/business logic, default admin panels/credentials, CORS+token theft. Each next step must reference an observed finding or endpoint and say what to send/look for.\n' +
           'Hard rules: use ONLY the provided finding ids in "from"; every chain must reference at least 2 real finding ids (or 1 finding when adding a concrete escalation test); do not repeat the existing chains listed; never invent evidence or endpoints; be specific, technical and concise; return at most 3 chains and at most 4 next_steps; keep every text field short so the JSON fits.\n' +
+          'EVIDENCE-FIRST RULES: never chain findings only because they share a URL or host — every chain must be a real composable attack path with concrete attack steps. Do NOT invent impact: the pipeline emits every AI-proposed chain as a HYPOTHESIS unless every source finding has all preconditions verified AND an end-to-end browser PoC exists. Never claim Critical unless the full chain is reproduced end-to-end at least twice. Do not build chains from edge/WAF challenge responses, wildcard CORS alone, or missing headers alone. Prefer fewer, higher-quality chains and label uncertainty in the rationale.\n' +
           'Reply with ONLY one JSON object: {"chains":[{"title":"Chain: <short title>","severity":"critical|high|medium|low","cvss":9.1,"from":["finding-id","finding-id"],"rationale":"why the combined impact is higher","steps":["concrete exploitation step 1","step 2"],"impact":"business/security impact","remediation":"highest-leverage fix first"}],"next_steps":[{"title":"short idea","why":"what finding/observation motivates it","target":"endpoint or finding reference","payload":"optional safe test/payload"}]}.\n' +
           (learned ? `\nLessons from previous audits:\n${learned}\n` : ''),
       },
@@ -703,7 +717,7 @@ export async function chainAnalysisAI(audit: Audit, findings: Finding[]): Promis
         {
           role: 'system',
           content:
-            'You are a bug bounty chain-exploitation expert. Using ONLY the finding ids provided, return compact JSON only (no markdown, no prose): ' +
+            'You are a bug bounty chain-exploitation expert. Every chain is a hypothesis unless each link is verified end-to-end; never chain by URL/host coincidence; never invent impact. Using ONLY the finding ids provided, return compact JSON only (no markdown, no prose): ' +
             '{"chains":[{"title":"Chain: ...","severity":"critical|high|medium|low","cvss":9.1,"from":["id1","id2"],"rationale":"...","steps":["..."],"impact":"...","remediation":"..."}],"next_steps":[{"title":"...","why":"...","target":"...","payload":"..."}]}. ' +
             'Build up to 3 chains that escalate severity from low/medium to high/critical, and up to 4 concrete rare-bug next steps (SSTI→RCE, unauth IDOR, DOM XSS→ATO, auth/JWT/OAuth, cache/smuggling/race). Keep JSON under 1200 words.',
         },

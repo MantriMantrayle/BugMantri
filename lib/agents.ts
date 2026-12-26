@@ -32,8 +32,8 @@ export const AGENT_ROSTER: AgentSpec[] = [
     name: 'Web Auditor',
     stage: 'Configuration checks',
     description:
-      'Tests security headers, cookie flags, HTTP methods, CORS origin reflection with credentials, TLS/certificate issues and sensitive file exposures.',
-    skills: ['headers', 'cookies', 'CORS', 'TLS', 'exposures', 'GraphQL introspection'],
+      'Evidence-first checks: response classification (app vs edge/WAF challenge), security headers (hygiene, max Low) and cookie flags from real APP responses, the 7-precondition CORS validator with a browser PoC from a throwaway origin, TLS expiry rules (only ≤7 days/expired) and sensitive file exposures — all via the headless Chromium collector.',
+    skills: ['APP vs challenge gate', 'headers', 'cookies', 'CORS 7 preconditions + browser PoC', 'TLS', 'exposures', 'GraphQL introspection'],
   },
   {
     id: 'injection',
@@ -74,16 +74,16 @@ export const AGENT_ROSTER: AgentSpec[] = [
     name: 'Correlation Agent',
     stage: 'Attack chains',
     description:
-      'Links findings across techniques into chain findings with raised severity (e.g. CORS + session → account data theft) and builds the attack graph.',
-    skills: ['8 chain rules', 'graph', 'severity escalation'],
+      'Validated chain composition (no URL/host-coincidence chaining): every chain declares primitive A/B links, attack steps and precondition statuses. Unverified links become hypotheses capped at Medium; only the browser-PoC CORS + session chain can be verified.',
+    skills: ['7 validated chain rules', 'link preconditions', 'hypothesis cap', 'graph'],
   },
   {
     id: 'chain-ai',
     name: 'Chain & Escalation Analyst',
     stage: 'Smart intelligence',
     description:
-      'Reads every finding — including low and informational signals — and builds multi-step exploitation chains that raise severity (low→medium/high/critical), then proposes rare, high-value next tests (SSTI→RCE, unauth IDOR, DOM XSS→one-click ATO, auth bypass, exposed-secret escalation, GraphQL/JWT/cache chains) tailored to the target.',
-    skills: ['exploitation chains', 'severity escalation', 'ATO paths', 'RCE chains', 'next-step intel'],
+      'Reads every finding — including low and informational signals — and proposes multi-step chains and rare next tests. AI-composed chains always enter as hypotheses (no end-to-end PoC) capped at Medium until verified; never chains by URL/host coincidence and never claims Critical without two end-to-end reproductions.',
+    skills: ['hypothesis chains', 'severity escalation', 'ATO paths', 'RCE chains', 'next-step intel'],
     modelRole: 'exploit',
   },
   {
@@ -99,8 +99,8 @@ export const AGENT_ROSTER: AgentSpec[] = [
     name: 'Verifier & Triage',
     stage: 'AI validation',
     description:
-      'Strictly verifies findings from evidence, suggests severity, writes remediation and the executive summary — using your learned feedback as few-shot guidance.',
-    skills: ['evidence verification', 'CVSS', 'remediation', 'learning loop'],
+      'Evidence-first verifier gate: requires APP 2xx evidence and verified preconditions. false-positive → held (emit:false); needs-review → downgraded one band and labelled; true-positive only with demonstrated impact. CVSS 3.1 is scored from the vector (UI:R enforced), undemonstrated impact caps at 6.5/Medium, headers cap at Low, and Critical needs two end-to-end reproductions.',
+    skills: ['evidence gates', 'verifier verdict gate', 'CVSS 3.1 caps', 'remediation', 'learning loop'],
     modelRole: 'triage',
   },
   {

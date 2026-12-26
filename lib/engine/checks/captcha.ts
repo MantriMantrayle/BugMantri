@@ -24,7 +24,7 @@ export const captchaModule: CheckModule = {
 
     for (const pageUrl of pages) {
       if (ctx.signal.aborted) break;
-      const res = await ctx.http.request(pageUrl, { headers: { Accept: 'text/html' } });
+      const res = await ctx.capture(pageUrl, { headers: { Accept: 'text/html' } });
       if (res.status === 0 || !res.body) continue;
       const captchas = detectCaptchas(res.body, pageUrl);
       if (captchas.length === 0) continue;

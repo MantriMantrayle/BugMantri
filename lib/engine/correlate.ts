@@ -1,196 +1,189 @@
 import type { Finding, GraphData, GraphEdge, GraphNode, Severity, Audit, Asset } from '../types';
 import type { CheckContext, NewFinding } from './context';
-
-const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-
-function severityAtLeast(f: Finding, min: Severity): boolean {
-  return SEV_RANK[f.severity] <= SEV_RANK[min];
-}
-
-interface ChainSpec {
-  rule: string;
-  title: string;
-  severity: Severity;
-  cvss: number;
-  description: string;
-  impact: string;
-  remediation: string;
-  from: Finding[];
-}
+import { CHAIN_RULES, validateChain, type ChainSource } from './chainValidator';
 
 /**
- * Combines findings from different techniques into higher-severity chains.
- * Returns the chain findings that were created; they are persisted via ctx.addFinding.
+ * Correlation engine (v2 §4): chains are validated compositions, never URL/host coincidences.
+ * Every chain declares its links (primitive A / primitive B), attack steps and precondition
+ * statuses; any unverified link makes it a hypothesis capped at Medium. Only the CORS + session
+ * chain can be `verified`, and only when its browser PoC + session preconditions are all verified.
  */
 export async function correlateFindings(ctx: CheckContext, findings: Finding[]): Promise<Finding[]> {
   const created: Finding[] = [];
-  const base = findings.filter((f) => f.category !== 'chain' && f.category !== 'recon');
+  const base = findings.filter((f) => f.category !== 'chain' && f.category !== 'recon' && f.emit !== false);
   const existing = new Set(findings.map((f) => f.title));
 
-  const check = (rule: string, matches: Finding[], build: () => Omit<ChainSpec, 'rule' | 'from'>): Promise<void> => {
-    if (matches.length === 0) return Promise.resolve();
-    const spec = build();
-    if (existing.has(spec.title)) return Promise.resolve();
+  const emitChain = async (ruleId: string, sources: ChainSource[], ctxExtra: { endToEnd?: boolean } = {}): Promise<void> => {
+    const def = CHAIN_RULES[ruleId];
+    if (!def) return;
+    if (existing.has(def.title)) return;
+    const validation = validateChain(ruleId, sources, {
+      loginDetected: ctx.discovered.loginDetected,
+      authUrlDiscovered: [...ctx.discovered.urls].some((u) => /oauth|authorize|login|sso|auth/i.test(u)),
+      endToEnd: ctxExtra.endToEnd,
+    });
+    if (!validation.emit) return;
+    const hypothesis = validation.kind === 'hypothesis';
+    const srcFindings = sources.map((s) => s.finding).filter((f): f is Finding => Boolean(f));
+    const fallbackUrl = srcFindings.find((f) => f.url)?.url || ctx.targetUrl;
+    const evidence: NewFinding['evidence'] = [
+      ...srcFindings.map((m) => ({
+        label: `Chain link source: [${m.severity}] ${m.title}`,
+        kind: 'note' as const,
+        content: `${m.url || m.asset}\nFinding id: ${m.id}\nKind: ${m.kind || m.category} · collector: ${m.collector || 'http-client'} · response_source: ${m.responseSource || 'app'}\nPreconditions: ${(m.preconditions || []).map((p) => `${p.name}=${p.status}`).join(', ') || 'none'}\n${m.description.slice(0, 400)}`,
+        url: m.url || m.asset,
+        status: m.fingerprint?.status,
+        collector: m.collector,
+        responseSource: m.responseSource,
+      })),
+      {
+        label: 'Chain validation',
+        kind: 'note',
+        content:
+          `rule: ${ruleId}\nkind: ${validation.kind}\nlinks:\n` +
+          validation.links.map((l) => `- ${l.role}: ${l.primitive} → ${l.preconditionStatus}${l.evidence ? ` (${l.evidence})` : ''}`).join('\n') +
+          `\nreasons: ${validation.reasons.join('; ')}`,
+      },
+    ];
+    if (validation.kind === 'verified') {
+      const pocSource = srcFindings.find((f) => f.tags.includes('browser-poc') || f.tags.includes('browser-poc-null'));
+      const pocEvidence = pocSource?.evidence.find((e) => e.kind === 'browser_poc');
+      if (pocEvidence) {
+        evidence.push({
+          label: 'End-to-end demonstration (browser PoC + recorded result)',
+          kind: 'browser_poc',
+          content: pocEvidence.content,
+          collector: 'browser',
+          responseSource: 'app',
+          url: pocSource?.url || fallbackUrl,
+        });
+      }
+    }
     const nf: NewFinding = {
-      title: spec.title,
-      severity: spec.severity,
-      cvss: spec.cvss,
+      title: def.title,
+      severity: def.severity,
+      cvss: def.cvss,
+      cvssVector: def.cvssVector,
       category: 'chain',
+      kind: 'chain',
       technique: 'chain',
       asset: ctx.targetUrl,
-      url: ctx.targetUrl,
-      description: spec.description,
-      impact: spec.impact,
-      remediation: spec.remediation,
-      confidence: 'high',
-      verified: true,
-      evidence: matches.map((m) => ({
-        label: `Combined finding: [${m.severity}] ${m.title}`,
-        content: `${m.url || m.asset}\nFinding id: ${m.id}\n${m.description.slice(0, 400)}`,
-      })),
-      tags: ['chain', rule],
-      chain: { from: matches.map((m) => m.id), rule },
+      url: fallbackUrl,
+      description:
+        def.description +
+        '\n\nAttack steps:\n' +
+        validation.steps.map((s, i) => `${i + 1}. ${s}`).join('\n') +
+        '\n\n' +
+        (hypothesis
+          ? 'Status: HYPOTHESIS — at least one link precondition or the end-to-end demonstration is unverified; severity is capped at Medium until validated.'
+          : 'Status: VERIFIED — every link precondition is verified and an end-to-end PoC is recorded.'),
+      impact: def.impact,
+      remediation: def.remediation,
+      confidence: validation.kind === 'verified' ? (validation.reproductions >= 2 ? 'high' : 'medium') : 'low',
+      verified: validation.kind === 'verified',
+      impactDemonstrated: validation.impactDemonstrated,
+      hypothesis,
+      reproductions: validation.reproductions,
+      collector: validation.kind === 'verified' ? 'browser' : 'http-client',
+      responseSource: 'app',
+      preconditions: validation.preconditions,
+      evidence,
+      tags: ['chain', ruleId, ...(hypothesis ? ['hypothesis'] : [])],
+      chain: {
+        from: sources
+          .map((s) => s.findingId || s.finding?.id)
+          .filter((id): id is string => Boolean(id)),
+        rule: ruleId,
+        kind: validation.kind,
+        links: validation.links,
+        steps: validation.steps,
+      },
     };
-    return ctx.addFinding(nf).then((f) => {
-      if (f) created.push(f);
-    });
+    const f = await ctx.addFinding(nf);
+    if (f) {
+      existing.add(f.title);
+      created.push(f);
+    }
   };
 
-  const pending: Promise<void>[] = [];
+  const cspNoHeaders = base.filter((f) => f.category === 'headers' && f.tags.includes('no-csp'));
 
-  // Rule 1: credentialed CORS reflection + authenticated surface → cross-origin data theft
-  const corsHigh = base.filter((f) => f.category === 'cors' && /credentials|reflect/i.test(f.title) && severityAtLeast(f, 'high'));
-  const authSurface = base.filter((f) => f.category === 'cookies' || ctx.discovered.loginDetected);
-  if (corsHigh.length && (authSurface.length || ctx.discovered.loginDetected)) {
-    pending.push(
-      check('cors-auth-theft', [corsHigh[0], ...authSurface.slice(0, 1)], () => ({
-        title: 'Chain: reflective CORS + authenticated session → cross-origin account data theft',
-        severity: 'critical',
-        cvss: 9.1,
-        description:
-          'The API reflects arbitrary Origins with credentials, and the application uses sessions/cookies. Chain: an attacker page makes credentialed fetch() calls on behalf of a signed-in victim and reads the full authenticated response — no user interaction beyond visiting the page.',
-        impact: 'Complete theft of authenticated data (profile, tokens, PII) for any user who visits the attacker page.',
-        remediation: 'Fix the CORS allow-list first (highest leverage), then add SameSite=Lax cookies as defence in depth.',
-      }))
+  // Rule 1: credentialed CORS reflection + authenticated session → cross-origin data read.
+  const corsFindings = base.filter((f) => f.category === 'cors' && f.tags.includes('credentialed-reflection'));
+  for (const cors of corsFindings.slice(0, 1)) {
+    const verifiedPoc = cors.tags.includes('browser-poc') && cors.impactDemonstrated && !cors.hypothesis;
+    await emitChain(
+      'cors-auth-theft',
+      [
+        { role: 'A', primitive: CHAIN_RULES['cors-auth-theft'].required[0].primitive, finding: cors, findingId: cors.id },
+        { role: 'B', primitive: CHAIN_RULES['cors-auth-theft'].required[1].primitive, finding: cors, findingId: cors.id },
+      ],
+      { endToEnd: verifiedPoc }
     );
   }
 
-  // Rule 2: XSS + cookie without HttpOnly → session hijack
+  // Rule 2: reflected XSS + confirmed non-HttpOnly session cookie → session hijack (hypothesis).
   const xss = base.filter((f) => f.category === 'xss');
-  const cookieNoHttpOnly = base.filter((f) => f.category === 'cookies' && /httponly/i.test(f.title));
-  if (xss.length && cookieNoHttpOnly.length) {
-    pending.push(
-      check('xss-session-hijack', [xss[0], cookieNoHttpOnly[0]], () => ({
-        title: 'Chain: reflected XSS + non-HttpOnly cookie → session hijack',
-        severity: 'high',
-        cvss: 8.1,
-        description:
-          'Reflected XSS lets attacker JavaScript run in the site origin, and at least one cookie is readable from JavaScript (no HttpOnly). Chain: the payload can exfiltrate document.cookie to an attacker server, hijacking the victim session.',
-        impact: 'Session takeover of any user who opens the crafted link.',
-        remediation: 'Encode output for the XSS and add HttpOnly (plus SameSite) to session cookies.',
-      }))
-    );
-  }
-
-  // Rule 3: exposed secrets + any finding → service compromise
-  const secretExposure = base.filter(
-    (f) => f.category === 'exposures' && /(\.env|aws|private key|wp-config|db\.sql|actuator)/i.test(f.title)
+  const sessionCookieNoHttpOnly = base.filter(
+    (f) => f.category === 'cookies' && f.tags.includes('confirmed-session') && f.tags.includes('httponly')
   );
-  if (secretExposure.length) {
-    const others = base.filter((f) => f.id !== secretExposure[0].id && f.category !== 'exposures' && f.severity !== 'info');
-    pending.push(
-      check('exposed-secrets-compromise', [secretExposure[0], ...others.slice(0, 1)], () => ({
-        title: 'Chain: exposed secret file → credential theft and service compromise',
-        severity: 'critical',
-        cvss: 9.3,
-        description: `Sensitive file disclosure (${secretExposure[0].title}) leaks credentials or secrets. Combined with the rest of the attack surface, an attacker can move from public internet access to authenticated/back-end access.`,
-        impact: 'Database, cloud or third-party service takeover using leaked secrets.',
-        remediation: 'Remove the file from the web root, rotate every secret it contained, then audit logs for misuse.',
-      }))
-    );
+  if (xss.length && sessionCookieNoHttpOnly.length) {
+    await emitChain('xss-session-hijack', [
+      { role: 'A', primitive: CHAIN_RULES['xss-session-hijack'].required[0].primitive, finding: xss[0], findingId: xss[0].id },
+      { role: 'B', primitive: CHAIN_RULES['xss-session-hijack'].required[1].primitive, finding: sessionCookieNoHttpOnly[0], findingId: sessionCookieNoHttpOnly[0].id },
+    ]);
   }
 
-  // Rule 4: SQLi + login form → auth bypass
+  // Rule 3: exposed secret file + authentication surface → credential reuse (hypothesis).
+  const secretExposure = base.filter(
+    (f) =>
+      f.category === 'exposures' &&
+      (f.tags.includes('secrets') || /(\.env|aws|private key|wp-config|db\.sql|actuator|config)/i.test(f.title))
+  );
+  if (secretExposure.length && ctx.discovered.loginDetected) {
+    await emitChain('exposed-secrets-compromise', [
+      { role: 'A', primitive: CHAIN_RULES['exposed-secrets-compromise'].required[0].primitive, finding: secretExposure[0], findingId: secretExposure[0].id },
+      { role: 'B', primitive: CHAIN_RULES['exposed-secrets-compromise'].required[1].primitive, observed: true, finding: null },
+    ]);
+  }
+
+  // Rule 4: SQL injection signal + login form → authentication bypass (hypothesis).
   const sqli = base.filter((f) => f.category === 'sqli');
   if (sqli.length && ctx.discovered.loginDetected) {
-    pending.push(
-      check('sqli-auth-bypass', [sqli[0]], () => ({
-        title: 'Chain: SQL injection + login form → authentication bypass',
-        severity: 'critical',
-        cvss: 9.1,
-        description:
-          'The target has a login form and an injectable parameter. Logical operators in the injected query (e.g. \' OR 1=1 --) commonly bypass credential checks and can dump the users table.',
-        impact: 'Sign in as any user, or dump credentials and session data.',
-        remediation: 'Parameterise all queries, and verify the login query separately with boolean-based probes.',
-      }))
-    );
+    await emitChain('sqli-auth-bypass', [
+      { role: 'A', primitive: CHAIN_RULES['sqli-auth-bypass'].required[0].primitive, finding: sqli[0], findingId: sqli[0].id },
+      { role: 'B', primitive: CHAIN_RULES['sqli-auth-bypass'].required[1].primitive, observed: true, finding: null },
+    ]);
   }
 
-  // Rule 5: open redirect + auth flow → token/credential theft
+  // Rule 5: open redirect inside an auth flow → phishing/token interception (hypothesis).
   const redirect = base.filter((f) => f.category === 'redirect');
-  if (redirect.length && (ctx.discovered.loginDetected || [...ctx.discovered.urls].some((u) => /oauth|authorize|login|sso|auth/i.test(u)))) {
-    pending.push(
-      check('redirect-auth-chain', [redirect[0]], () => ({
-        title: 'Chain: open redirect inside an auth flow → token/credential phishing',
-        severity: 'medium',
-        cvss: 6.5,
-        description:
-          'An open redirect exists on a site that also runs login/auth flows. Attackers use the trusted domain as the first hop in phishing and, in OAuth setups, to intercept redirect-based tokens.',
-        impact: 'Credential phishing on the trusted domain; potential OAuth token theft.',
-        remediation: 'Restrict redirect targets to relative paths or a host allow-list.',
-      }))
-    );
+  const authUrl = [...ctx.discovered.urls].some((u) => /oauth|authorize|login|sso|auth/i.test(u));
+  if (redirect.length && (ctx.discovered.loginDetected || authUrl)) {
+    await emitChain('redirect-auth-chain', [
+      { role: 'A', primitive: CHAIN_RULES['redirect-auth-chain'].required[0].primitive, finding: redirect[0], findingId: redirect[0].id },
+      { role: 'B', primitive: CHAIN_RULES['redirect-auth-chain'].required[1].primitive, observed: true, finding: null },
+    ]);
   }
 
-  // Rule 6: XSS with no CSP mitigation
-  const noCsp = base.filter((f) => f.category === 'headers' && /content-security-policy/i.test(f.title));
-  if (xss.length && noCsp.length) {
-    pending.push(
-      check('xss-no-csp', [xss[0], noCsp[0]], () => ({
-        title: 'Chain: XSS with no Content-Security-Policy → unmitigated script execution',
-        severity: 'medium',
-        cvss: 6.1,
-        description:
-          'Reflected XSS exists and the response has no Content-Security-Policy (nor frame protection). There is no browser-level mitigation limiting script sources, so any injection executes freely.',
-        impact: 'Any XSS becomes trivially exploitable with zero CSP constraints.',
-        remediation: 'Deploy a strict CSP (script-src with nonces or hashes) in addition to fixing the injection.',
-      }))
-    );
+  // Rule 6: reflected XSS + missing CSP (a CSP containing frame-ancestors counts as present) (hypothesis).
+  if (xss.length && cspNoHeaders.length) {
+    await emitChain('xss-no-csp', [
+      { role: 'A', primitive: CHAIN_RULES['xss-no-csp'].required[0].primitive, finding: xss[0], findingId: xss[0].id },
+      { role: 'B', primitive: CHAIN_RULES['xss-no-csp'].required[1].primitive, finding: cspNoHeaders[0], findingId: cspNoHeaders[0].id },
+    ]);
   }
 
-  // Rule 7: source code exposure + any other finding
-  const git = base.filter((f) => f.category === 'exposures' && /\.git/i.test(f.title));
-  if (git.length) {
-    const others = base.filter((f) => f.id !== git[0].id && f.category !== 'exposures' && f.severity !== 'info');
-    pending.push(
-      check('git-source-disclosure', [git[0], ...others.slice(0, 1)], () => ({
-        title: 'Chain: exposed .git repository → white-box style source review',
-        severity: 'medium',
-        cvss: 5.9,
-        description:
-          'The .git directory is downloadable. An attacker can reconstruct the full source tree and history, locate secrets in old commits, and use exact file/line knowledge to exploit the other findings on this host.',
-        impact: 'Full source disclosure, leaked historical secrets, targeted exploitation.',
-        remediation: 'Block /.git at the proxy and purge secrets from history.',
-      }))
-    );
+  // Rule 7: directory listing + sensitive file exposure → broader data leak (hypothesis).
+  const dirList = base.filter((f) => f.category === 'exposures' && f.tags.includes('directory-listing'));
+  const secretExposure2 = secretExposure.filter((f) => !dirList.some((d) => d.id === f.id));
+  if (dirList.length && secretExposure2.length) {
+    await emitChain('listing-plus-exposure', [
+      { role: 'A', primitive: CHAIN_RULES['listing-plus-exposure'].required[0].primitive, finding: dirList[0], findingId: dirList[0].id },
+      { role: 'B', primitive: CHAIN_RULES['listing-plus-exposure'].required[1].primitive, finding: secretExposure2[0], findingId: secretExposure2[0].id },
+    ]);
   }
 
-  // Rule 8: directory listing + exposed files
-  const dirList = base.filter((f) => f.category === 'exposures' && /directory listing/i.test(f.title));
-  if (dirList.length && secretExposure.length) {
-    pending.push(
-      check('listing-plus-exposure', [dirList[0], secretExposure[0]], () => ({
-        title: 'Chain: directory listing + sensitive file exposure → broader data leak',
-        severity: 'high',
-        cvss: 7.3,
-        description: 'A browsable directory and exposed sensitive files together let an attacker enumerate all downloadable assets instead of guessing paths.',
-        impact: 'Easier discovery of backups, configuration and user data.',
-        remediation: 'Disable directory listing and remove sensitive files from web roots.',
-      }))
-    );
-  }
-
-  await Promise.all(pending);
   return created;
 }
 
@@ -234,7 +227,7 @@ export function buildGraph(audit: Audit, findings: Finding[], assets: Asset[]): 
       kind: 'finding',
       layer: 2,
       severity: f.severity,
-      meta: f.category,
+      meta: f.hypothesis ? `${f.category} · hypothesis` : f.category,
     });
     edges.push({ from: `t:${f.technique}`, to: id, label: 'found' });
   }
@@ -248,7 +241,7 @@ export function buildGraph(audit: Audit, findings: Finding[], assets: Asset[]): 
       kind: 'chain',
       layer: 3,
       severity: f.severity,
-      meta: 'correlated chain',
+      meta: f.chain?.kind === 'verified' ? 'validated chain' : 'hypothesis chain',
     });
     const from = f.chain?.from || [];
     for (const src of from) {
@@ -258,3 +251,5 @@ export function buildGraph(audit: Audit, findings: Finding[], assets: Asset[]): 
 
   return { nodes, edges, techniques };
 }
+
+export type { Severity };

@@ -205,7 +205,7 @@ export const exposuresModule: CheckModule = {
     for (const rule of rules) {
       if (ctx.signal.aborted) break;
       const url = `${ctx.origin}${rule.path}`;
-      const res = await ctx.http.request(url, { headers: { Accept: '*/*' } });
+      const res = await ctx.capture(url, { headers: { Accept: '*/*' } });
       if (res.status !== 200 || !res.body) continue;
       if (!rule.sig.test(res.body)) continue;
       await ctx.addFinding({
@@ -224,6 +224,7 @@ export const exposuresModule: CheckModule = {
         remediation: rule.remediation,
         confidence: 'confirmed',
         verified: true,
+        impactDemonstrated: true,
         evidence: [
           { label: 'Curl command (reproduce)', content: res.cmd },
           { label: 'Response snippet', content: res.body.slice(0, 700) },
@@ -237,7 +238,7 @@ export const exposuresModule: CheckModule = {
     for (const dir of DIR_LIST_PATHS) {
       if (ctx.signal.aborted) break;
       const url = `${ctx.origin}${dir}`;
-      const res = await ctx.http.request(url, { headers: { Accept: 'text/html' } });
+      const res = await ctx.capture(url, { headers: { Accept: 'text/html' } });
       if (res.status === 200 && /<title>\s*Index of\s*\//i.test(res.body)) {
         await ctx.addFinding({
           title: `Directory listing enabled at ${dir}`,
@@ -252,6 +253,7 @@ export const exposuresModule: CheckModule = {
           remediation: 'Disable autoindex / directory listing, or add an index file.',
           confidence: 'confirmed',
           verified: true,
+          impactDemonstrated: true,
           evidence: [
             { label: 'Curl command (reproduce)', content: res.cmd },
             { label: 'Response snippet', content: res.body.slice(0, 500) },
@@ -266,7 +268,7 @@ export const exposuresModule: CheckModule = {
     // GraphQL introspection
     if (!ctx.signal.aborted) {
       const gqlUrl = `${ctx.origin}/graphql`;
-      const res = await ctx.http.request(gqlUrl, {
+      const res = await ctx.capture(gqlUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ query: '{__schema{queryType{name} mutationType{name} types{name}}' }),
@@ -289,6 +291,7 @@ export const exposuresModule: CheckModule = {
               remediation: 'Disable introspection in production or require authentication for it.',
               confidence: 'confirmed',
               verified: true,
+              impactDemonstrated: true,
               evidence: [
                 { label: 'Curl command (reproduce)', content: res.cmd },
                 { label: 'Schema response', content: res.body.slice(0, 800) },

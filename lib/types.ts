@@ -100,6 +100,51 @@ export interface Audit {
 export interface Evidence {
   label: string;
   content: string;
+  /** Evidence-first metadata (v2): what kind of artifact this is and where it came from. */
+  kind?: 'request' | 'response_headers' | 'body' | 'browser_poc' | 'command' | 'poc' | 'note';
+  collector?: 'browser' | 'http-client';
+  responseSource?: ResponseSource;
+  url?: string;
+  status?: number;
+  bodySha256?: string;
+  bodyLength?: number;
+  domMarker?: string | null;
+}
+
+export type ResponseSource = 'app' | 'edge-challenge';
+export type CollectorKind = 'browser' | 'http-client';
+
+export interface FindingPrecondition {
+  name: string;
+  status: 'verified' | 'unverified' | 'failed';
+  evidence?: string;
+}
+
+export interface FindingChainLink {
+  role: string;
+  findingId?: string;
+  primitive: string;
+  preconditionStatus: 'verified' | 'unverified' | 'failed';
+  evidence?: string;
+}
+
+export interface FindingChain {
+  from: string[];
+  rule: string;
+  kind?: 'verified' | 'hypothesis';
+  links?: FindingChainLink[];
+  steps?: string[];
+}
+
+export interface FindingFingerprint {
+  url: string;
+  status: number;
+  bodySha256: string;
+  domMarker?: string | null;
+  collector: CollectorKind;
+  responseSource: ResponseSource;
+  mode?: 'navigate' | 'request';
+  bodyLength?: number;
 }
 
 export type Confidence = 'low' | 'medium' | 'high' | 'confirmed';
@@ -112,6 +157,8 @@ export interface Finding {
   cvss: number;
   cvssVector?: string;
   category: string;
+  /** Bug class for the evidence-first output schema (cors, headers, cookie, tls, chain, …). */
+  kind?: string;
   technique: string;
   asset: string;
   url?: string;
@@ -120,6 +167,31 @@ export interface Finding {
   remediation: string;
   confidence: Confidence;
   verified: boolean;
+  /** Collector that produced the primary evidence (browser is the default; HTTP client is supporting). */
+  collector?: CollectorKind;
+  /** Whether the primary response was a real application response or an edge/WAF challenge page. */
+  responseSource?: ResponseSource;
+  /** Required preconditions for the finding class with their verification status. */
+  preconditions?: FindingPrecondition[];
+  /** True only when the impact was demonstrated (browser PoC or equivalent recorded PoC). */
+  impactDemonstrated?: boolean;
+  /** True when at least one precondition/chain link is unverified — the finding is a hypothesis, not proof. */
+  hypothesis?: boolean;
+  /** Number of end-to-end reproductions (browser PoC runs) supporting the finding. */
+  reproductions?: number;
+  /** Verifier gate output: false-positive holds the finding, needs-review downgrades one band. */
+  emit?: boolean;
+  verifier?: {
+    verdict: 'true-positive' | 'likely-true-positive' | 'false-positive' | 'needs-review' | 'not-run';
+    notes?: string;
+    model?: string;
+    at?: string;
+    applied?: 'held' | 'downgraded-one-band';
+  };
+  /** Duplicate-check outcome required by the evidence-first schema. */
+  duplicateCheck?: 'searched' | 'match' | 'no-match';
+  /** Stored primary sample fingerprint used by re-verification (unique content marker + body hash). */
+  fingerprint?: FindingFingerprint;
   evidence: Evidence[];
   tags: string[];
   status: 'open' | 'triaged' | 'false-positive' | 'accepted' | 'fixed';
@@ -133,16 +205,17 @@ export interface Finding {
     triagedAt: string;
     model: string;
   };
-  chain?: {
-    from: string[];
-    rule: string;
-  };
-  /** Latest automatic re-verification attempt (re-fetched the finding URL and looked for the stored evidence marker). */
+  chain?: FindingChain;
+  /** Latest automatic re-verification attempt (re-fetched the finding URL and compared the stored marker/hash). */
   reverify?: {
     at: string;
     ok: boolean;
     status: number;
     note: string;
+    outcome?: 'confirmed' | 'inconclusive' | 'failed';
+    markerChecked?: string;
+    collector?: CollectorKind;
+    responseSource?: ResponseSource;
   };
 }
 
@@ -156,6 +229,7 @@ export interface DuplicateResult {
   checkedAt: string;
   query: string;
   searched: boolean;
+  status?: 'searched' | 'match' | 'no-match';
   matches: DuplicateMatch[];
   local?: { findingId: string; auditId: string; title: string };
   note?: string;

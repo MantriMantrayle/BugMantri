@@ -35,7 +35,7 @@ export const domxssModule: CheckModule = {
     const scripts: { where: string; code: string }[] = [];
     for (const pageUrl of pageUrls) {
       if (ctx.signal.aborted || scripts.length >= 16) break;
-      const page = await ctx.http.request(pageUrl, { headers: { Accept: 'text/html' } });
+      const page = await ctx.capture(pageUrl, { headers: { Accept: 'text/html' } });
       if (!page.status || !page.body) continue;
       for (const m of page.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (scripts.length >= 16) break;
@@ -47,7 +47,7 @@ export const domxssModule: CheckModule = {
           try {
             const srcUrl = new URL(srcMatch[1], pageUrl);
             if (srcUrl.hostname === ctx.targetHost && scripts.length < 16) {
-              const js = await ctx.http.request(srcUrl.toString(), { headers: { Accept: '*/*' } });
+              const js = await ctx.capture(srcUrl.toString(), { headers: { Accept: '*/*' } });
               if (js.status === 200 && js.body) scripts.push({ where: `external script ${srcUrl.pathname}`, code: js.body.slice(0, 250_000) });
             }
           } catch {
@@ -58,7 +58,7 @@ export const domxssModule: CheckModule = {
     }
     for (const u of [...ctx.discovered.urls].filter((x) => /\.js(\?|$)/i.test(x)).slice(0, 4)) {
       if (scripts.some((s) => s.where.includes(new URL(u).pathname))) continue;
-      const js = await ctx.http.request(u, { headers: { Accept: '*/*' } });
+      const js = await ctx.capture(u, { headers: { Accept: '*/*' } });
       if (js.status === 200 && js.body) scripts.push({ where: `external script ${new URL(u).pathname}`, code: js.body.slice(0, 250_000) });
     }
 

@@ -247,7 +247,7 @@ async function findLoginForm(
   let fallback: HtmlForm | null = null;
   for (const page of allPages) {
     if (ctx.signal.aborted) break;
-    const res = page === ctx.targetUrl ? landing : await ctx.http.request(page, { headers: { Accept: 'text/html' } });
+    const res = page === ctx.targetUrl ? landing : await ctx.capture(page, { headers: { Accept: 'text/html' } });
     if (res.status === 0 || !res.body) continue;
     for (const f of parseHtmlForms(res.body, page)) {
       const hasPw = f.fields.some((x) => x.type === 'password' || /pass/.test(x.name.toLowerCase()));
@@ -351,7 +351,7 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
       .map((f) => ({ pageUrl: f.pageUrl, action: f.action }));
 
     // Also scan the landing page HTML directly for richer form data (hidden inputs, values)
-    const landing = await ctx.http.request(ctx.targetUrl, { headers: { Accept: 'text/html' } });
+    const landing = await ctx.capture(ctx.targetUrl, { headers: { Accept: 'text/html' } });
     if (landing.status > 0 && landing.body) {
       for (const f of parseHtmlForms(landing.body, ctx.targetUrl)) {
         if (!candidates.some((c) => c.action === f.action)) candidates.push({ pageUrl: f.pageUrl, action: f.action });
@@ -363,7 +363,7 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
     let bestFormHtml = landing.body || '';
     for (const page of uniquePages) {
       if (ctx.signal.aborted) break;
-      const res = page === ctx.targetUrl ? landing : await ctx.http.request(page, { headers: { Accept: 'text/html' } });
+      const res = page === ctx.targetUrl ? landing : await ctx.capture(page, { headers: { Accept: 'text/html' } });
       if (res.status === 0 || !res.body) continue;
       for (const f of parseHtmlForms(res.body, page)) {
         const hasPw = f.fields.some((x) => x.type === 'password' || /pass/.test(x.name.toLowerCase()));
@@ -667,6 +667,15 @@ export async function runIdorTest(ctx: CheckContext): Promise<IdorResult> {
             'Authorise every object access against the authenticated user (compare resource owner id with the session user id) instead of trusting the id from the request; prefer non-enumerable identifiers and add regression tests.',
           confidence: 'confirmed',
           verified: true,
+          impactDemonstrated: true,
+          collector: 'http-client',
+          responseSource: 'app',
+          preconditions: [
+            { name: 'two-account-sessions-established', status: 'verified', evidence: 'signed in as account A and account B with separate sessions' },
+            { name: 'session-required-object-endpoint', status: 'verified', evidence: `account B authenticated request returned HTTP ${asB.status} with account A data` },
+            { name: 'cross-account-data-demonstrated', status: 'verified', evidence: 'account B\u2019s response contained account A\u2019s email' },
+            { name: 'browser-poc', status: 'unverified', evidence: 'proof is an HTTP request with account B cookie jar (curl PoC), not a browser page' },
+          ],
           evidence: [
             { label: 'Request as account B (second test account)', content: `${displayCmd}\nHTTP ${asB.status}` },
             { label: "Response contains account A's email", content: respSnippet },

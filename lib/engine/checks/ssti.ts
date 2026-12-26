@@ -45,7 +45,7 @@ export const sstiModule: CheckModule = {
       if (ctx.signal.aborted || tested >= 60) break;
       const key = param.url;
       if (!baselines.has(key)) {
-        const base = await ctx.http.request(param.url, {});
+        const base = await ctx.capture(param.url, {});
         baselines.set(key, base.status ? base.body : null);
       }
       const baseline = baselines.get(key) || '';
@@ -57,9 +57,9 @@ export const sstiModule: CheckModule = {
         let res;
         if (param.method === 'POST' && param.source === 'form') {
           const body = `${encodeURIComponent(param.name)}=${encodeURIComponent(probe.payload)}`;
-          res = await ctx.http.request(param.url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+          res = await ctx.capture(param.url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
         } else {
-          res = await ctx.http.request(url, {});
+          res = await ctx.capture(url, {});
         }
         if (!res.status || res.status >= 500) continue;
         if (baseline.includes(RESULT)) continue;

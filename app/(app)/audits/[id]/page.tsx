@@ -722,9 +722,13 @@ export default function AuditDetailPage() {
                     )}
                     <div className="row wrap" style={{ gap: 4 }}>
                       {f.ai && <span className="badge badge-purple">AI: {f.ai.verdict}</span>}
+                      {f.hypothesis && <span className="badge badge-warn">hypothesis</span>}
+                      {f.emit === false && <span className="badge badge-critical">held · not emitted</span>}
+                      {f.verifier?.verdict === 'needs-review' && <span className="badge badge-warn">needs-review</span>}
+                      <span className="badge">{f.collector === 'browser' ? 'browser' : 'http-client'} · {f.responseSource === 'app' ? 'APP response' : 'edge challenge'}</span>
                       {f.reverify && (
                         <span className={`badge ${f.reverify.ok ? 'badge-ok' : 'badge-warn'}`} title={f.reverify.note}>
-                          {f.reverify.ok ? 're-verified' : 're-check inconclusive'}
+                          {f.reverify.ok ? 're-verified (confirmed)' : f.reverify.outcome === 'failed' ? 're-check failed' : 're-check inconclusive'}
                         </span>
                       )}
                       {f.duplicate?.local && <span className="badge badge-warn">seen before</span>}
@@ -846,7 +850,7 @@ export default function AuditDetailPage() {
             </div>
           </div>
           <div className="card-body">
-            <PlatformReport findings={sortedFindings.filter((f) => f.category !== 'recon' && f.category !== 'chain')} audit={audit} />
+            <PlatformReport findings={sortedFindings.filter((f) => f.category !== 'recon' && f.category !== 'chain' && f.emit !== false)} audit={audit} />
           </div>
         </div>
 

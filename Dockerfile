@@ -1,11 +1,15 @@
 FROM node:22-slim
 
 ENV PORT=8080 \
-    NEXT_TELEMETRY_DISABLED=1
+    NEXT_TELEMETRY_DISABLED=1 \
+    BROWSER_COLLECTOR=auto \
+    CHROMIUM_PATH=/usr/bin/chromium \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # Core runtime tools needed before the toolchain installer runs.
+# Chromium powers the evidence-first browser collector (headless Chromium via playwright-core).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl openssl ca-certificates bash unzip xz-utils python3 python3-pil fonts-dejavu-core tesseract-ocr \
+ && apt-get install -y --no-install-recommends curl openssl ca-certificates bash unzip xz-utils python3 python3-pil fonts-dejavu-core tesseract-ocr chromium \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

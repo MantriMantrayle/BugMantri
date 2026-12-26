@@ -16,7 +16,7 @@ async function probe(ctx: CheckContext, param: DiscoveredParam): Promise<{ url: 
   } catch {
     return null;
   }
-  const res = await ctx.http.request(target.toString(), {});
+  const res = await ctx.capture(target.toString(), {});
   if (res.status === 0 || !res.body) return null;
   const m = res.body.match(METADATA_SIG);
   if (!m) return null;
@@ -61,6 +61,7 @@ export const ssrfModule: CheckModule = {
           'Validate URL scheme and destination against an allow-list, resolve DNS and block private/link-local ranges (127.0.0.0/8, 10/8, 172.16/12, 192.168/16, 169.254/16), disable redirects, and require IMDSv2 on AWS.',
         confidence: 'confirmed',
         verified: true,
+        impactDemonstrated: true,
         evidence: [
           { label: 'Curl command (reproduce)', content: hit.cmd },
           { label: 'Metadata leaked in response', content: snippetAround(hit.body, hit.signature, 260) },

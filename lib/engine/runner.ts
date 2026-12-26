@@ -18,6 +18,8 @@ import { isHostInScope, parseScopeText } from '../scope';
 import { ProxyRotator } from './proxy';
 import { buildTemplateReport } from './report';
 import { logActivity } from '../activity';
+import { BrowserCollector } from './browser';
+import { finalizeFinding, applyTriageAndPolicy } from './policy';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -96,6 +98,7 @@ export class Runner {
 
     let summaryText: string | undefined;
     let smartIntel: string[] | undefined;
+    let browserCollector: BrowserCollector | null = null;
 
     try {
       // Fresh state for (re)runs
@@ -193,24 +196,68 @@ export class Runner {
         scope,
       });
 
+      // Evidence-first browser collector: headless Chromium with a persistent cookie jar for the
+      // whole audit. When per-request IP rotation is active, probes stay on the rotating HTTP
+      // client (supporting evidence) and the browser is not used for capture.
+      const userAgent = auditInput.options?.userAgent || settings.userAgent;
+      try {
+        browserCollector = await BrowserCollector.create({
+          scope,
+          userAgent,
+          proxyUrl: proxyUrl && !rotator ? proxyUrl : undefined,
+          log: (type, msg) => log(type === 'error' ? 'error' : 'info', msg),
+        });
+      } catch (err) {
+        log('info', `Browser collector could not start (${err instanceof Error ? err.message : String(err)}) — HTTP client fallback`);
+        browserCollector = null;
+      }
+      if (browserCollector && auditInput.options?.auth) {
+        const seed = await browserCollector.seedAuth(auditInput.options.auth, auditInput.targetUrl);
+        if (seed.note) log('info', `Browser session: ${seed.note}`);
+      }
+      const browserCaptureEnabled = Boolean(browserCollector) && !rotator;
+      if (browserCollector && rotator) {
+        log('info', 'IP rotation is active — probe requests use the rotating HTTP client (supporting evidence only); browser PoCs still use headless Chromium');
+      }
+
       const findings: Finding[] = [];
       const assetsSeen = new Set<string>();
+      const auditForPolicy: Audit = { ...auditInput, scope };
 
       const addFinding = async (f: NewFinding): Promise<Finding | null> => {
         if (findings.some((x) => x.title === f.title && x.url === f.url)) return null;
-        const finding: Finding = {
+        const baseFinding: Finding = {
           id: uid(),
           auditId,
           createdAt: nowIso(),
           status: f.status || 'open',
           ...f,
         } as Finding;
+        // Attach the captured response sample referenced by the finding evidence (or none).
+        // Chains combine multiple findings and have no single response sample of their own.
+        const matchedSample = f.category === 'chain' ? null : ctxRef?.lookupSample(f.evidence || []) || null;
+        const finalized = finalizeFinding(baseFinding, {
+          audit: auditForPolicy,
+          matchedSample,
+          nowIso,
+          newId: uid,
+        });
+        if (finalized.drop) {
+          log('info', `Evidence gate held back "${f.title}" — ${finalized.reasons.join('; ')}`);
+          return null;
+        }
+        const finding = finalized.finding;
         findings.push(finding);
         await store.insert('findings', finding);
+        if (finalized.reasons.length) {
+          log('info', `Evidence gate [${finding.severity.toUpperCase()}] ${finding.title}: ${finalized.reasons.slice(0, 3).join('; ')}`);
+        }
         log('finding', `[${finding.severity.toUpperCase()}] ${finding.title}${finding.url ? ` — ${finding.url}` : ''}`);
         bus().emit(`audit:${auditId}`, { type: 'finding', finding });
         return finding;
       };
+      // ctxRef is assigned right after createContext; addFinding is only called after that.
+      let ctxRef: CheckContext | null = null;
 
       const addAsset: CheckContext['addAsset'] = async (a) => {
         const key = `${a.type}:${a.url}`;
@@ -239,7 +286,10 @@ export class Runner {
         log,
         addFinding,
         addAsset,
+        browser: browserCollector || undefined,
+        browserCaptureEnabled,
       });
+      ctxRef = ctx;
 
       const runModule = async (m: CheckModule) => {
         if (aborted()) return;
@@ -337,32 +387,76 @@ export class Runner {
             const res = await chainAnalysisAI({ ...auditInput, scope }, findings);
             if (res) {
               let added = 0;
+              const linkStatusOf = (m: Finding): 'verified' | 'unverified' | 'failed' => {
+                const pre = m.preconditions || [];
+                if (m.responseSource === 'edge-challenge' || pre.some((p) => p.status === 'failed')) return 'failed';
+                return m.verified && m.impactDemonstrated && !m.hypothesis && pre.length > 0 && pre.every((p) => p.status === 'verified')
+                  ? 'verified'
+                  : 'unverified';
+              };
               for (const c of res.chains) {
                 const srcs = c.from
                   .map((fid) => findings.find((f) => f.id === fid))
                   .filter((x): x is Finding => Boolean(x));
                 if (srcs.length === 0) continue;
+                const links = srcs.map((m) => ({
+                  role: m.id.slice(0, 8),
+                  findingId: m.id,
+                  primitive: `[${m.severity}] ${m.title}`.slice(0, 160),
+                  preconditionStatus: linkStatusOf(m),
+                  evidence: `preconditions: ${(m.preconditions || []).map((p) => `${p.name}=${p.status}`).join(', ') || 'none'}; impactDemonstrated=${Boolean(m.impactDemonstrated)}; hypothesis=${Boolean(m.hypothesis)}`,
+                }));
+                if (links.some((l) => l.preconditionStatus === 'failed')) continue;
+                const preconditions = links.map((l) => ({
+                  name: `link ${l.role}: ${l.primitive}`,
+                  status: l.preconditionStatus as 'verified' | 'unverified' | 'failed',
+                  evidence: l.evidence,
+                }));
+                // AI-composed chains have no end-to-end demonstration ⇒ always a hypothesis capped at Medium
+                // until a human/validator verifies every link with a recorded PoC.
                 const created = await addFinding({
                   title: c.title.slice(0, 180),
                   severity: c.severity,
                   cvss: c.cvss,
                   category: 'chain',
+                  kind: 'chain',
                   technique: 'chain-ai',
                   asset: auditInput.targetUrl,
                   url: srcs.find((x) => x.url)?.url || auditInput.targetUrl,
                   description:
                     c.rationale +
-                    (c.steps.length > 0 ? `\n\nExploitation path:\n${c.steps.map((st, i) => `${i + 1}. ${st}`).join('\n')}` : ''),
+                    (c.steps.length > 0 ? `\n\nExploitation path:\n${c.steps.map((st, i) => `${i + 1}. ${st}`).join('\n')}` : '') +
+                    '\n\nStatus: HYPOTHESIS — AI-composed chain without an end-to-end PoC; severity capped at Medium until every link is verified.',
                   impact: c.impact,
                   remediation: c.remediation,
-                  confidence: 'medium',
+                  confidence: 'low',
                   verified: false,
-                  evidence: srcs.map((m) => ({
-                    label: `Combined finding: [${m.severity}] ${m.title}`,
-                    content: `${m.url || m.asset}\nFinding id: ${m.id}\n${m.description.slice(0, 400)}`,
-                  })),
-                  tags: ['chain', 'ai-chain'],
-                  chain: { from: c.from, rule: 'ai-chain-analyst' },
+                  impactDemonstrated: false,
+                  hypothesis: true,
+                  collector: 'http-client',
+                  responseSource: 'app',
+                  preconditions,
+                  evidence: [
+                    ...srcs.map((m) => ({
+                      label: `Combined finding: [${m.severity}] ${m.title}`,
+                      kind: 'note' as const,
+                      content: `${m.url || m.asset}\nFinding id: ${m.id}\nKind: ${m.kind || m.category} · preconditions: ${(m.preconditions || []).map((p) => `${p.name}=${p.status}`).join(', ') || 'none'}\n${m.description.slice(0, 400)}`,
+                      url: m.url || m.asset,
+                      status: m.fingerprint?.status,
+                      collector: m.collector,
+                      responseSource: m.responseSource,
+                    })),
+                    {
+                      label: 'AI chain validation (hypothesis)',
+                      kind: 'note' as const,
+                      content:
+                        `rule: ai-chain-analyst\nkind: hypothesis\nlinks:\n` +
+                        links.map((l) => `- ${l.role}: ${l.primitive} → ${l.preconditionStatus}`).join('\n') +
+                        '\nNo end-to-end browser PoC for the combined path — capped at Medium.',
+                    },
+                  ],
+                  tags: ['chain', 'ai-chain', 'hypothesis'],
+                  chain: { from: c.from, rule: 'ai-chain-analyst', kind: 'hypothesis', links, steps: c.steps },
                 });
                 if (created) added++;
               }
@@ -393,15 +487,19 @@ export class Runner {
         await patchAudit({ phase: 'Duplicate check', progress: 92 });
         log('phase', '▶ Duplicate check — looking for prior reports');
         const dupTargets = findings
-          .filter((f) => !['chain', 'recon'].includes(f.category))
+          .filter((f) => !['chain', 'recon'].includes(f.category) && f.emit !== false)
           .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])
           .slice(0, 5);
         for (const f of dupTargets) {
           if (aborted()) break;
           try {
             const dup = await checkDuplicate(f, auditInput);
+            const duplicateCheck: Finding['duplicateCheck'] = dup.status || (dup.local || dup.matches.length ? 'match' : dup.searched ? 'no-match' : 'searched');
+            const tags = [...new Set([...(f.tags || []), ...(duplicateCheck === 'match' ? ['possible-duplicate'] : [])])];
             f.duplicate = dup;
-            await store.update<Finding>('findings', f.id, { duplicate: dup });
+            f.duplicateCheck = duplicateCheck;
+            f.tags = tags;
+            await store.update<Finding>('findings', f.id, { duplicate: dup, duplicateCheck, tags });
             bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
             log(
               'info',
@@ -428,7 +526,7 @@ export class Runner {
           const poolCount = await poolSize(auditInput.userId);
           log('ai', `▶ AI triage — verifying findings with ${poolCount > 1 ? `${poolCount}-key pool (parallel)` : 'the configured model'}`);
           const aiTargets = findings
-            .filter((f) => !['chain', 'recon'].includes(f.category) && f.severity !== 'info')
+            .filter((f) => !['chain', 'recon'].includes(f.category) && f.severity !== 'info' && f.emit !== false)
             .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])
             .slice(0, 8);
           const parallel = Math.max(1, Math.min(4, poolCount, aiTargets.length || 1));
@@ -442,17 +540,15 @@ export class Runner {
               const f = batch[j];
               const r = results[j];
               if (r) {
-                f.ai = {
-                  verdict: r.verdict,
-                  severitySuggestion: r.severitySuggestion,
-                  summary: r.summary,
-                  remediation: r.remediation,
-                  triagedAt: nowIso(),
-                  model: r.model,
-                };
-                await store.update<Finding>('findings', f.id, { ai: f.ai });
+                const gated = applyTriageAndPolicy(f, auditForPolicy, r, nowIso);
+                Object.assign(f, gated.patch);
+                await store.update<Finding>('findings', f.id, gated.patch);
                 bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
-                log('ai', `AI verdict for "${f.title}" (${r.model}): ${r.verdict} → ${r.severitySuggestion}`);
+                log(
+                  'ai',
+                  `AI verdict for "${f.title}" (${r.model}): ${r.verdict} → suggested ${r.severitySuggestion}; emitted ${f.severity.toUpperCase()}/${f.cvss}${f.emit === false ? ' · HELD (emit:false)' : ''}${f.verifier?.applied === 'downgraded-one-band' ? ' · downgraded one band (needs-review)' : ''}`
+                );
+                if (gated.reasons.length) log('info', `Verifier gate: ${gated.reasons.slice(0, 2).join('; ')}`);
                 aiFailures = 0;
                 triaged++;
               } else {
@@ -466,7 +562,7 @@ export class Runner {
           }
           if (triaged > 0) log('ai', `AI triage finished: ${triaged}/${aiTargets.length} finding(s) verified`);
           if (aiFailures < 2) {
-            const sum = await summarizeAuditAI(auditInput, findings);
+            const sum = await summarizeAuditAI(auditInput, findings.filter((f) => f.emit !== false));
             if (sum) {
               summaryText = sum;
               await patchAudit({ summary: sum });
@@ -534,6 +630,11 @@ export class Runner {
         durationMs: Date.now() - startMs,
       });
       bus().emit(`audit:${auditId}`, { type: 'done', status: 'failed' });
+    } finally {
+      if (browserCollector) {
+        await browserCollector.close().catch(() => {});
+        browserCollector = null;
+      }
     }
   }
 }
