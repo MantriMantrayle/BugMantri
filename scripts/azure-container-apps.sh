@@ -18,6 +18,8 @@
 #   CPU / MEMORY         Container Apps size (default 1.0 / 2.0Gi — Chromium + nuclei need headroom)
 #   ACR_SKU              (default Standard: Azure for Students includes 1 Standard registry 100 GB for 12 months;
 #                         switch to Basic after the student period if you keep ACR, or delete ACR and pull from GHCR)
+#   SKIP_ACR_BUILD       set to 1 to reuse an image already in ACR (image tag must exist there)
+#   GHCR_SOURCE          fallback image to import when ACR Tasks are blocked (default ghcr.io/mantrimantrayle/bugmantri:$IMAGE_TAG)
 set -euo pipefail
 
 if [ "${1:-}" != "" ]; then
@@ -34,6 +36,8 @@ TAG="${IMAGE_TAG:-latest}"
 CPU="${CPU:-1.0}"
 MEMORY="${MEMORY:-2.0Gi}"
 ACR_SKU="${ACR_SKU:-Standard}"
+SKIP_ACR_BUILD="${SKIP_ACR_BUILD:-0}"
+GHCR_SOURCE="${GHCR_SOURCE:-ghcr.io/mantrimantrayle/bugmantri:${TAG}}"
 
 if ! command -v az >/dev/null 2>&1; then
   echo "Azure CLI (az) is not installed. Install it from https://learn.microsoft.com/cli/azure/install-azure-cli" >&2
@@ -66,8 +70,19 @@ else
   az acr create -g "$RG" -n "$ACR" --sku "$ACR_SKU" --admin-enabled true -o none
 fi
 
-echo "== Cloud build in Azure (az acr build; local Docker not used) =="
-az acr build --registry "$ACR" --image "bugmantri:${TAG}" --file Dockerfile .
+if [ "$SKIP_ACR_BUILD" = "1" ]; then
+  echo "== Reusing the existing image bugmantri:${TAG} in ACR (SKIP_ACR_BUILD=1) =="
+  if ! az acr repository show-tags -n "$ACR" --repository bugmantri -o tsv 2>/dev/null | grep -qx "$TAG"; then
+    echo "Image bugmantri:${TAG} is not in ACR $ACR. Unset SKIP_ACR_BUILD or build/import it first." >&2
+    exit 1
+  fi
+else
+  echo "== Cloud build in Azure (az acr build; local Docker not used) =="
+  if ! az acr build --registry "$ACR" --image "bugmantri:${TAG}" --file Dockerfile .; then
+    echo "az acr build failed (some student subscriptions disable ACR Tasks). Trying az acr import from GHCR: $GHCR_SOURCE"
+    az acr import --name "$ACR" --source "$GHCR_SOURCE" --image "bugmantri:${TAG}" --force
+  fi
+fi
 
 LOGIN_SERVER="$(az acr show -n "$ACR" --query loginServer -o tsv)"
 ACR_USER="$(az acr credential show -n "$ACR" --query username -o tsv)"
@@ -76,7 +91,7 @@ IMAGE="${LOGIN_SERVER}/bugmantri:${TAG}"
 
 echo "== Container Apps environment $ENV_NAME =="
 if ! az containerapp env show -g "$RG" -n "$ENV_NAME" -o none 2>/dev/null; then
-  az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$LOC" -o none
+  az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$LOC" --logs-destination none -o none
 fi
 
 COMMON_ENV=(

@@ -65,7 +65,11 @@ APP=bugmantri
 
 az group create -n "$RG" -l "$LOC"
 az acr create -g "$RG" -n "$ACR" --sku Standard --admin-enabled true
-az acr build -r "$ACR" -t bugmantri:latest --file Dockerfile .
+# ACR Tasks may be disabled on student subscriptions. If `az acr build` fails with
+# TasksOperationsNotAllowed, import the public GHCR image built by GitHub Actions instead:
+az acr import -n "$ACR" --source ghcr.io/mantrimantrayle/bugmantri:latest --image bugmantri:latest --force
+# ...or build in the cloud when ACR Tasks are allowed:
+# az acr build -r "$ACR" -t bugmantri:latest --file Dockerfile .
 
 # Create the Container Apps environment (once) and app
 az containerapp env create -g "$RG" -n bugmantri-env -l "$LOC"
@@ -111,7 +115,7 @@ Notes:
   are stored in Postgres and survive container restarts/redeploys. Container filesystem writes are
   ephemeral.
 - Azure for Students includes 1 **Standard** ACR registry with 100 GB storage for 12 months (the script defaults to Standard for that reason; after the student period switch to Basic or pull the image from GHCR and delete ACR). Container Apps has an always-free monthly grant of 180,000 vCPU-seconds, 360,000 GiB-seconds and 2M requests — at 1 vCPU + 2 GiB that is about 50 active hours/month; beyond that it consumes credit (~$0.11/active hour at US baseline rates). Keep min replicas 0 to scale to zero, and set Azure budget alerts.
-- `az acr build` runs as an ACR Task in Azure, not on your Mac.
+- `az acr build` runs as an ACR Task in Azure, not on your Mac. If your student subscription blocks ACR Tasks (`TasksOperationsNotAllowed`), let GitHub Actions build the image to GHCR first and run `az acr import` (the script falls back to this automatically), or run the script with `SKIP_ACR_BUILD=1` after importing.
 
 ## 4. Vercel
 
