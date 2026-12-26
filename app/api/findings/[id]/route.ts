@@ -5,6 +5,7 @@ import { checkDuplicate } from '@/lib/engine/duplicate';
 import { reverifyFinding } from '@/lib/engine/reverify';
 import { triageFindingAI, llmConfigured } from '@/lib/llm';
 import { applyTriageAndPolicy } from '@/lib/engine/policy';
+import { buildStandaloneProverContext, proveFindingsBatch, proofPatch } from '@/lib/engine/prover';
 import { getSettings } from '@/lib/settings';
 import { nowIso } from '@/lib/helpers';
 import type { Audit, Finding } from '@/lib/types';
@@ -60,6 +61,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const patch = { ...gated.patch, status: finding.status === 'open' && gated.patch.emit !== false ? 'triaged' : gated.patch.status };
     const updated = await store.update<Finding>('findings', id, patch);
     return Response.json({ finding: updated });
+  }
+
+  if (body.action === 'prove-hypothesis') {
+    const auditFindings = (await store.all<Finding>('findings')).filter((f) => f.auditId === finding.auditId);
+    const target = auditFindings.find((f) => f.id === id) || finding;
+    const runtime = await buildStandaloneProverContext(audit);
+    try {
+      const results = await proveFindingsBatch(runtime.ctx, auditFindings, { ids: [target.id] });
+      for (const r of results) {
+        await store.update<Finding>('findings', r.finding.id, proofPatch(r.finding));
+      }
+      const updated = (await store.all<Finding>('findings')).find((f) => f.id === id) || target;
+      return Response.json({
+        finding: updated,
+        proofs: results.map((r) => ({ id: r.finding.id, title: r.finding.title, status: r.proof.status, note: r.proof.note })),
+      });
+    } finally {
+      await runtime.close();
+    }
   }
 
   if (body.action === 'status') {

@@ -20,6 +20,7 @@ import { buildTemplateReport } from './report';
 import { logActivity } from '../activity';
 import { BrowserCollector } from './browser';
 import { finalizeFinding, applyTriageAndPolicy } from './policy';
+import { proveFindingsBatch, proofPatch } from './prover';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -479,6 +480,29 @@ export class Runner {
           }
         } else {
           log('info', 'Chain analyst skipped — no LLM key configured');
+        }
+      }
+
+      // 3d. Hypothesis prover: try to prove, refute or mark unverified each hypothesis and AI chain.
+      if (!aborted()) {
+        await patchAudit({ phase: 'Hypothesis verification', progress: 91 });
+        log('phase', '▶ Hypothesis prover — proving or disproving hypotheses and AI chains');
+        try {
+          const proofs = await proveFindingsBatch(ctx, findings);
+          const counts: Record<string, number> = { proven: 0, refuted: 0, unverified: 0 };
+          for (const { finding: f, proof } of proofs) {
+            await store.update<Finding>('findings', f.id, proofPatch(f));
+            bus().emit(`audit:${auditId}`, { type: 'finding', finding: f });
+            counts[proof.status] = (counts[proof.status] || 0) + 1;
+            log('info', `Hypothesis [${proof.status.toUpperCase()}] "${f.title.slice(0, 100)}" — ${proof.note.slice(0, 260)}`);
+          }
+          if (proofs.length) {
+            log('info', `Hypothesis prover finished: ${counts.proven} proven, ${counts.refuted} refuted, ${counts.unverified} unverified`);
+          } else {
+            log('info', 'Hypothesis prover: no redirect findings, cookie hypotheses or hypothesis chains to verify');
+          }
+        } catch (err) {
+          log('error', `Hypothesis prover failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
 

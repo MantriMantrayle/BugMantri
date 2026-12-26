@@ -19,7 +19,7 @@ export default function FindingPanel({
   onClose: () => void;
   onUpdate: (f: Finding) => void;
 }) {
-  const [busy, setBusy] = useState<'dup' | 'ai' | 'verify' | null>(null);
+  const [busy, setBusy] = useState<'dup' | 'ai' | 'verify' | 'prove' | null>(null);
   const [error, setError] = useState('');
   const [openEvidence, setOpenEvidence] = useState<number | null>(0);
   const [fbNote, setFbNote] = useState('');
@@ -46,9 +46,9 @@ export default function FindingPanel({
     }
   };
 
-  const act = async (action: 'duplicate-check' | 'triage' | 'status' | 'reverify', extra?: Record<string, unknown>) => {
+  const act = async (action: 'duplicate-check' | 'triage' | 'status' | 'reverify' | 'prove-hypothesis', extra?: Record<string, unknown>) => {
     setError('');
-    setBusy(action === 'duplicate-check' ? 'dup' : action === 'triage' ? 'ai' : action === 'reverify' ? 'verify' : null);
+    setBusy(action === 'duplicate-check' ? 'dup' : action === 'triage' ? 'ai' : action === 'reverify' ? 'verify' : action === 'prove-hypothesis' ? 'prove' : null);
     try {
       const res = await fetch(`/api/findings/${finding.id}`, {
         method: 'POST',
@@ -77,6 +77,11 @@ export default function FindingPanel({
             <span className="badge">{finding.collector === 'browser' ? 'browser evidence' : 'HTTP-client evidence'}</span>
             <span className="badge">{finding.responseSource === 'edge-challenge' ? 'edge challenge' : 'APP response'}</span>
             {finding.hypothesis && <span className="badge badge-warn">hypothesis</span>}
+            {finding.hypothesisCheck && (
+              <span className={`badge ${finding.hypothesisCheck.status === 'proven' ? 'badge-ok' : finding.hypothesisCheck.status === 'refuted' ? 'badge-critical' : 'badge-warn'}`}>
+                hypothesis {finding.hypothesisCheck.status}
+              </span>
+            )}
             {finding.emit === false && <span className="badge badge-critical">held · emit:false</span>}
             {finding.verifier?.verdict === 'needs-review' && <span className="badge badge-warn">needs-review</span>}
           </div>
@@ -127,6 +132,18 @@ export default function FindingPanel({
             {busy === 'verify' ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
             {finding.reverify ? 'Re-verify now' : 'Re-verify evidence'}
           </button>
+          {(finding.hypothesis || finding.category === 'chain' || finding.hypothesisCheck) && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => act('prove-hypothesis')}
+              disabled={busy !== null}
+              title="Run deterministic scope-safe checks to prove or refute this hypothesis"
+            >
+              {busy === 'prove' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+              {finding.hypothesisCheck ? 'Re-check hypothesis' : 'Prove hypothesis'}
+            </button>
+          )}
           <a
             className="btn btn-sm"
             href={`/api/audits/${finding.auditId}/evidence?findingId=${finding.id}`}
@@ -149,6 +166,64 @@ export default function FindingPanel({
             <option value="fixed">Fixed</option>
           </select>
         </div>
+
+        {finding.hypothesisCheck && (
+          <div
+            className="card"
+            style={{
+              borderColor:
+                finding.hypothesisCheck.status === 'proven'
+                  ? 'rgba(143,221,159,0.35)'
+                  : finding.hypothesisCheck.status === 'refuted'
+                    ? 'rgba(240,140,140,0.35)'
+                    : 'rgba(226,181,62,0.3)',
+              background:
+                finding.hypothesisCheck.status === 'proven'
+                  ? 'rgba(143,221,159,0.05)'
+                  : finding.hypothesisCheck.status === 'refuted'
+                    ? 'rgba(240,140,140,0.05)'
+                    : 'rgba(226,181,62,0.05)',
+            }}
+          >
+            <div className="card-body col" style={{ gap: 8 }}>
+              <div className="row-between">
+                <strong style={{ fontSize: 12.5 }}>Hypothesis verification</strong>
+                <span
+                  className={`badge ${
+                    finding.hypothesisCheck.status === 'proven'
+                      ? 'badge-ok'
+                      : finding.hypothesisCheck.status === 'refuted'
+                        ? 'badge-critical'
+                        : 'badge-warn'
+                  }`}
+                >
+                  {finding.hypothesisCheck.status}
+                </span>
+              </div>
+              <div className="small" style={{ lineHeight: 1.55 }}>{finding.hypothesisCheck.note}</div>
+              <div className="faint small">
+                method: <span className="mono">{finding.hypothesisCheck.method}</span> · {formatDate(finding.hypothesisCheck.at)}
+              </div>
+              {finding.hypothesisCheck.checks.length > 0 && (
+                <div className="col" style={{ gap: 6 }}>
+                  {finding.hypothesisCheck.checks.map((c, i) => (
+                    <div key={`${c.name}-${i}`} className="evidence-block">
+                      <div className="evidence-label">
+                        <span className="row" style={{ gap: 6 }}>
+                          <span className={`badge ${c.status === 'passed' ? 'badge-ok' : c.status === 'failed' ? 'badge-critical' : 'badge-warn'}`}>
+                            {c.status}
+                          </span>
+                          <span>{c.name}</span>
+                        </span>
+                      </div>
+                      {c.evidence && <div className="evidence-pre" style={{ whiteSpace: 'pre-wrap' }}>{c.evidence}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {finding.ai && (
           <div className="card" style={{ borderColor: 'rgba(167,139,250,0.3)', background: 'rgba(167,139,250,0.05)' }}>

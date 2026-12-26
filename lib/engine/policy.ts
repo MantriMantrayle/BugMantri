@@ -148,13 +148,13 @@ function addReason(reasons: string[], msg: string) {
 }
 
 const PLAN_AVOID_PATTERNS: Record<string, RegExp> = {
-  headers: /(missing|security)\s+headers?|clickjacking|x-frame-options|frame-ancestors/i,
+  headers: /(missing|security)\s+headers?|clickjacking|x-frame-options|frame-ancestors|missing\s+csp|content-security-policy|csp\s+best|version\s+disclosure|banner/i,
   cors: /\bcors\b|access-control/i,
-  cookies: /cookie\s+(flags?|attributes?|httponly|samesite|secure)/i,
+  cookies: /cookie\s+(flags?|attributes?|httponly|samesite|secure)|missing\s+(httponly|secure|samesite|http-only)|missing\s+cookie|httponly/i,
   tls: /\btls\b|\bssl\b|certificate\s+(expiry|expiration|transparency)/i,
   xss: /\bxss\b|self[- ]xss|cross-site scripting/i,
   sqli: /sql\s*injection|\bsqli\b/i,
-  redirect: /open\s*redirect/i,
+  redirect: /open\s+redirect/i,
   csrf: /\bcsrf\b/i,
   ssrf: /\bssrf\b|server-side request/i,
   ssti: /\bssti\b|template injection/i,

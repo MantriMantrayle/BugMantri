@@ -487,6 +487,37 @@ export class BrowserCollector {
     }
   }
 
+  /**
+   * Navigates to the page in the real browser and returns only the NAMES of cookies visible to
+   * JavaScript via document.cookie (proves whether a non-HttpOnly cookie is actually readable).
+   */
+  async getJsVisibleCookieNames(url: string): Promise<{ ok: boolean; names: string[]; note: string }> {
+    if (this.closed) return { ok: false, names: [], note: 'Browser collector is closed' };
+    if (!this.inScope(url)) return { ok: false, names: [], note: 'URL is outside the audit scope' };
+    return this.enqueue(async () => {
+      let page: Page | null = null;
+      try {
+        page = await this.context.newPage();
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+        await page.waitForLoadState('load', { timeout: 2500 }).catch(() => {});
+        const raw = (await page.evaluate('document.cookie')) as string;
+        const names = String(raw || '')
+          .split(';')
+          .map((s) => s.trim().split('=')[0])
+          .filter(Boolean);
+        return {
+          ok: true,
+          names,
+          note: names.length ? `document.cookie exposes: ${names.slice(0, 12).join(', ')}` : 'document.cookie is empty — no JS-readable cookies',
+        };
+      } catch (err) {
+        return { ok: false, names: [], note: `Could not evaluate document.cookie: ${err instanceof Error ? err.message : String(err)}` };
+      } finally {
+        if (page) await page.close().catch(() => {});
+      }
+    });
+  }
+
   async seedAuth(auth: AuthConfig | undefined, targetUrl: string): Promise<AuthSeedResult> {
     const result: AuthSeedResult = { attempted: false, loggedIn: false, sessionCookieNames: [], note: '' };
     if (!auth) return result;

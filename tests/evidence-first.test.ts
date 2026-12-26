@@ -18,6 +18,9 @@ import {
   type TriageResult,
 } from '../lib/engine/policy';
 import { evaluateHeaders, headersFindingRequired } from '../lib/engine/validators/headers';
+import { findClientRedirect, parseExternalRedirect } from '../lib/engine/validators/redirect';
+import { applyProofToFinding } from '../lib/engine/prover';
+import type { HypothesisProof } from '../lib/types';
 import { evaluateCookies, parseSetCookie } from '../lib/engine/validators/cookies';
 import { evaluateTls } from '../lib/engine/validators/tls';
 import { evaluateCors, type CorsValidationInput } from '../lib/engine/validators/cors';
@@ -934,4 +937,113 @@ test('re-verify: 2xx APP with matching stored hash/marker = confirmed; challenge
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+
+// ---------------------------------------------------------------------------
+// 10. Open-redirect destination validation + hypothesis prover application
+// ---------------------------------------------------------------------------
+
+test('redirect validator: evil.example in the query string is NOT an external redirect destination', () => {
+  const klaviyoLocation = 'https://www.klaviyo.com/?next=https%3A%2F%2Fevil.example%2Fbm-redirect';
+  const dest = parseExternalRedirect(klaviyoLocation, 'https://klaviyo.com/?next=x', 'evil.example');
+  assert.equal(dest.external, false, 'same-host Location with evil.example in the query is not an open redirect');
+  assert.equal(dest.host, 'www.klaviyo.com');
+
+  const realDest = parseExternalRedirect('https://evil.example/bm-redirect', 'https://www.example.com/', 'evil.example');
+  assert.equal(realDest.external, true);
+  assert.equal(realDest.host, 'evil.example');
+
+  const schemeRelative = parseExternalRedirect('//evil.example/path', 'https://www.example.com/', 'evil.example');
+  assert.equal(schemeRelative.external, true);
+
+  const sameHostRelative = parseExternalRedirect('/account?next=https://evil.example', 'https://www.example.com/', 'evil.example');
+  assert.equal(sameHostRelative.external, false);
+});
+
+test('redirect validator: meta-refresh and JS redirects are parsed by destination host, not substring', () => {
+  const base = 'https://www.example.com/page';
+  const meta = findClientRedirect('<html><head><meta http-equiv="refresh" content="0; url=https://evil.example/bm"></head></html>', base, 'evil.example');
+  assert.equal(meta.found, true);
+  assert.equal(meta.kind, 'meta-refresh');
+  const js = findClientRedirect('<script>window.location.href = "https://evil.example/bm";</script>', base, 'evil.example');
+  assert.equal(js.found, true);
+  assert.equal(js.kind, 'javascript');
+  const notRedirect = findClientRedirect('<a href="https://evil.example/bm">next</a>', base, 'evil.example');
+  assert.equal(notRedirect.found, false);
+});
+
+test('policy: Klaviyo-style exclusion lines mark headers, cookies and open redirect findings informational', () => {
+  const audit = makeAudit({
+    plan: {
+      avoid: [
+        'Missing CSP/HttpOnly/Secure/SPF, DKIM, or DMARC best-practice reports',
+        'Open redirects without additional security impact',
+        'Version/banner disclosure',
+      ],
+    },
+  });
+  const headersFinding = finding({ category: 'headers', kind: 'headers', title: 'Missing security headers (2)', severity: 'low', cvss: 3.1, preconditions: [verifiedPrecondition('app-response-2xx')] });
+  const cookieFinding = finding({ category: 'cookies', kind: 'cookie', title: 'Cookie "hasLoggedInBefore" missing HttpOnly', severity: 'info', cvss: 0, preconditions: [verifiedPrecondition('app-response-2xx')] });
+  const redirectFinding = finding({ category: 'redirect', kind: 'redirect', title: 'Open redirect via parameter "next"', severity: 'low', cvss: 4.3, preconditions: [verifiedPrecondition('app-response-captured')] });
+  for (const f of [headersFinding, cookieFinding, redirectFinding]) {
+    const res = finalizeFinding(f, { audit, matchedSample: null, nowIso: () => new Date().toISOString(), newId: () => 'x' });
+    assert.equal(res.drop, false, `${f.category} should not be dropped`);
+    assert.equal(res.finding.severity, 'info', `${f.category} should be informational when excluded by the brief`);
+    assert.ok(res.finding.tags.includes('excluded-by-program'), `${f.category} should be tagged excluded-by-program`);
+  }
+});
+
+test('hypothesis prover application: refuted chain is held (emit:false) and proven chain becomes verified', () => {
+  const refutedChain = finding({
+    category: 'chain',
+    kind: 'chain',
+    title: 'Chain: Open redirect to OAuth/token theft (hypothesis)',
+    hypothesis: true,
+    emit: true,
+    chain: { from: ['r1'], rule: 'ai-chain-analyst', kind: 'hypothesis', links: [{ role: 'A', primitive: 'Open redirect', preconditionStatus: 'unverified' }] },
+  });
+  const refuteProof: HypothesisProof = {
+    at: new Date().toISOString(),
+    status: 'refuted',
+    method: 'source-precondition-review',
+    note: 'Source open redirect was refuted because the redirect stayed on the same host.',
+    checks: [{ name: 'source-findings-not-refuted', status: 'failed', evidence: 'same-host redirect' }],
+  };
+  applyProofToFinding(refutedChain, refuteProof);
+  assert.equal(refutedChain.emit, false);
+  assert.equal(refutedChain.status, 'false-positive');
+  assert.equal(refutedChain.hypothesis, false);
+  assert.ok(refutedChain.tags.includes('hypothesis-refuted'));
+  assert.equal(refutedChain.hypothesisCheck?.status, 'refuted');
+
+  const provenChain = finding({
+    category: 'chain',
+    kind: 'chain',
+    title: 'Chain: Open redirect in auth flow',
+    hypothesis: true,
+    emit: true,
+    verified: false,
+    impactDemonstrated: false,
+    chain: { from: ['r1'], rule: 'redirect-auth-chain', kind: 'hypothesis', links: [{ role: 'A', primitive: 'Open redirect', preconditionStatus: 'unverified' }] },
+    preconditions: [{ name: 'A: Open redirect', status: 'unverified' }],
+  });
+  const proveProof: HypothesisProof = {
+    at: new Date().toISOString(),
+    status: 'proven',
+    method: 'redirect-auth-flow-proof',
+    note: 'Auth URL redirected to evil.example.',
+    checks: [
+      { name: 'source-open-redirect-proven', status: 'passed', evidence: 'Location: https://evil.example/bm-proof' },
+      { name: 'auth-url-redirects-externally', status: 'passed', evidence: 'GET /login?next=... → https://evil.example/bm-proof' },
+    ],
+  };
+  applyProofToFinding(provenChain, proveProof);
+  assert.equal(provenChain.emit, true);
+  assert.equal(provenChain.hypothesis, false);
+  assert.equal(provenChain.verified, true);
+  assert.equal(provenChain.impactDemonstrated, true);
+  assert.equal(provenChain.chain?.kind, 'verified');
+  assert.ok(provenChain.chain?.links?.every((l) => l.preconditionStatus === 'verified'));
+  assert.ok(provenChain.tags.includes('hypothesis-proven'));
 });

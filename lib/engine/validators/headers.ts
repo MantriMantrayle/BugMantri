@@ -21,6 +21,7 @@ export interface HeaderCheckResult {
   hygieneMissing: string[];
   framable: boolean;
   hasCsp: boolean;
+  cspReportOnly: boolean;
   cspFrameAncestors: string | null;
   banner: string;
   poweredBy: string;
@@ -44,6 +45,7 @@ function frameAncestorsAllowsAny(value: string): boolean {
 export function evaluateHeaders(sample: HeaderSampleLike, targetUrl: string): HeaderCheckResult {
   const headers = sample.headers || {};
   const csp = getHeader(headers, 'content-security-policy');
+  const cspReportOnlyRaw = getHeader(headers, 'content-security-policy-report-only');
   const hsts = getHeader(headers, 'strict-transport-security');
   const xfo = getHeader(headers, 'x-frame-options');
   const xcto = getHeader(headers, 'x-content-type-options');
@@ -53,6 +55,7 @@ export function evaluateHeaders(sample: HeaderSampleLike, targetUrl: string): He
   const banner = getHeader(headers, 'server');
   const poweredBy = getHeader(headers, 'x-powered-by');
   const hasCsp = csp.length > 0;
+  const cspReportOnly = cspReportOnlyRaw.length > 0;
   const faMatch = csp.match(/frame-ancestors\s+([^;]+)/i);
   const cspFrameAncestors = faMatch ? faMatch[1].trim() : null;
 
@@ -65,6 +68,7 @@ export function evaluateHeaders(sample: HeaderSampleLike, targetUrl: string): He
     hygieneMissing: [],
     framable: false,
     hasCsp,
+    cspReportOnly,
     cspFrameAncestors,
     banner,
     poweredBy,

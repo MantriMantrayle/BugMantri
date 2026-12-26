@@ -1,5 +1,8 @@
 import type { CheckContext, CheckModule, DiscoveredParam } from '../context';
 import { snippetAround } from '../context';
+import { findClientRedirect, parseExternalRedirect } from '../validators/redirect';
+import { fingerprintFromSample, sampleEvidenceEntries } from '../evidence';
+import { isHostInScope } from '../../scope';
 
 function withParam(param: DiscoveredParam, value: string): string | null {
   try {
@@ -136,13 +139,14 @@ export const sqliModule: CheckModule = {
 };
 
 const REDIRECT_PARAM_RE = /^(next|url|uri|redirect|redirect_uri|redirect_url|redirecturl|return|returnurl|return_url|dest|destination|go|to|continue|target|r|u|link|callback|callbackurl|callback_url)$/i;
+const REDIRECT_EVIL_URL = 'https://evil.example/bm-redirect';
+const REDIRECT_EVIL_HOST = 'evil.example';
 
 export const redirectModule: CheckModule = {
   id: 'redirect',
   name: 'Open Redirect',
-  description: 'Tests redirect-style parameters for external Location headers or meta/JS redirects.',
+  description: 'Tests redirect-style parameters by resolving the actual redirect destination host (following same-scope hops) and parsing meta/JS redirects — a query string that merely contains the attacker domain is not a finding.',
   run: async (ctx) => {
-    const evil = 'https://evil.example/bm-redirect';
     const candidates: { url: string; name: string; source: string }[] = [];
     for (const p of ctx.discovered.params.values()) {
       if (REDIRECT_PARAM_RE.test(p.name) && candidates.length < 6) {
@@ -158,38 +162,115 @@ export const redirectModule: CheckModule = {
       if (ctx.signal.aborted) break;
       try {
         const u = new URL(c.url.split('?')[0]);
-        u.searchParams.set(c.name, evil);
-        const res = await ctx.capture(u.toString(), { follow: false, headers: { Accept: 'text/html' } });
-        if (res.status === 0) continue;
-        const location = res.headers['location'] || '';
-        const jsRedirect = /(?:window\.location(?:\.href)?|location\.replace\(|location\.assign\()\s*=?\s*\(?\s*["'][^"']*evil\.example/i.test(res.body);
-        const metaRefresh = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+evil\.example/i.test(res.body);
-        const hit = (res.status >= 300 && res.status < 400 && location.includes('evil.example')) || jsRedirect || metaRefresh;
-        if (hit) {
-          await ctx.addFinding({
-            title: `Open redirect via parameter "${c.name}"`,
-            severity: ctx.discovered.loginDetected ? 'medium' : 'low',
-            cvss: ctx.discovered.loginDetected ? 6.1 : 4.3,
-            category: 'redirect',
-            technique: 'redirect',
-            asset: ctx.targetUrl,
-            url: u.toString(),
-            description: `Setting "${c.name}" to an external URL makes the application redirect the victim to evil.example. Open redirects are used for convincing phishing links and can chain with OAuth / SSO flows to steal tokens.`,
-            impact: 'Phishing on the trusted domain; can chain with auth flows to leak tokens.',
-            remediation: 'Only redirect to relative paths or validate the target against an allow-list of hosts.',
-            confidence: 'confirmed',
-            verified: true,
-            evidence: [
-              { label: 'Curl command (reproduce)', content: res.cmd },
-              {
-                label: 'Response',
-                content: `HTTP ${res.status}\nLocation: ${location || '(none)'}\n${snippetAround(res.body, 'evil.example', 180)}`,
-              },
-            ],
-            tags: ['redirect', 'open-redirect'],
-          });
+        u.searchParams.set(c.name, REDIRECT_EVIL_URL);
+        const probeUrl = u.toString();
+        const hops: { url: string; status: number; location: string }[] = [];
+        let current = probeUrl;
+        let firstSample: Awaited<ReturnType<typeof ctx.capture>> | null = null;
+        let lastSample: Awaited<ReturnType<typeof ctx.capture>> | null = null;
+        let externalUrl = '';
+        let externalAtHop = 0;
+        for (let hop = 1; hop <= 4; hop++) {
+          if (ctx.signal.aborted) break;
+          const res = await ctx.capture(current, { follow: false, headers: { Accept: 'text/html' }, mode: 'request' });
+          if (!firstSample) firstSample = res;
+          lastSample = res;
+          if (res.status === 0) break;
+          const location = res.headers['location'] || '';
+          hops.push({ url: current, status: res.status, location });
+          if (location) {
+            const dest = parseExternalRedirect(location, current, REDIRECT_EVIL_HOST);
+            if (dest.external && dest.url) {
+              externalUrl = dest.url;
+              externalAtHop = hop;
+              break;
+            }
+            let nextUrl = '';
+            try {
+              nextUrl = new URL(location, current).toString();
+            } catch {
+              break;
+            }
+            // Only follow same-scope hops; never send a request to the attacker host itself.
+            let nextHost = '';
+            try {
+              nextHost = new URL(nextUrl).hostname;
+            } catch {
+              break;
+            }
+            let inScope = false;
+            try {
+              inScope = Boolean(nextHost && isHostInScope(nextHost, ctx.scope));
+            } catch {
+              inScope = false;
+            }
+            // Follow only while the hop stays inside the audit scope.
+            if (!inScope) break;
+            current = nextUrl;
+            continue;
+          }
           break;
         }
+
+        let clientHit: ReturnType<typeof findClientRedirect> = { found: false };
+        if (!externalUrl && lastSample && lastSample.status >= 200 && lastSample.status < 300) {
+          clientHit = findClientRedirect(lastSample.body, lastSample.finalUrl || lastSample.url, REDIRECT_EVIL_HOST);
+        }
+        const confirmed = Boolean(externalUrl) || clientHit.found;
+        const baseSample = (clientHit.found ? lastSample : firstSample) || firstSample;
+        if (!confirmed || !baseSample) continue;
+        const chainText = hops
+          .map((h, i) => `${i + 1}. ${h.url} → HTTP ${h.status}${h.location ? ` · Location: ${h.location}` : ''}`)
+          .join('\n');
+        const proofText = externalUrl
+          ? `Resolved redirect destination host is ${REDIRECT_EVIL_HOST} at hop ${externalAtHop}: ${externalUrl}`
+          : `Client-side ${clientHit.kind} redirect resolves to ${clientHit.url}`;
+        await ctx.addFinding({
+          title: `Open redirect via parameter "${c.name}"`,
+          severity: ctx.discovered.loginDetected ? 'medium' : 'low',
+          cvss: ctx.discovered.loginDetected ? 6.1 : 4.3,
+          category: 'redirect',
+          kind: 'redirect',
+          technique: 'redirect',
+          asset: ctx.targetUrl,
+          url: probeUrl,
+          description: `Setting "${c.name}" to an external URL makes the application redirect the victim to ${REDIRECT_EVIL_HOST}. ${proofText}. Open redirects are used for convincing phishing links and can chain with OAuth / SSO flows to steal tokens.`,
+          impact: 'Phishing on the trusted domain; can chain with auth flows to leak tokens.',
+          remediation: 'Only redirect to relative paths or validate the target against an allow-list of hosts.',
+          confidence: baseSample.collector === 'browser' ? 'medium' : 'low',
+          verified: true,
+          impactDemonstrated: true,
+          collector: baseSample.collector,
+          responseSource: baseSample.responseSource,
+          fingerprint: fingerprintFromSample(baseSample, probeUrl),
+          preconditions: [
+            {
+              name: 'app-response-captured',
+              status: baseSample.responseSource === 'app' && baseSample.status > 0 ? 'verified' : 'failed',
+              evidence: `HTTP ${baseSample.status}; ${baseSample.responseReasons.slice(0, 2).join('; ') || baseSample.responseSource}`,
+            },
+            {
+              name: 'redirect-destination-external',
+              status: 'verified',
+              evidence: proofText,
+            },
+            {
+              name: 'collector-browser',
+              status: baseSample.collector === 'browser' ? 'verified' : 'unverified',
+              evidence: baseSample.collector === 'browser' ? 'captured with headless Chromium (redirect chain followed manually)' : 'captured with the HTTP client (supporting evidence only)',
+            },
+          ],
+          evidence: [
+            ...sampleEvidenceEntries(baseSample),
+            {
+              label: 'Redirect chain (followed hop by hop, never requesting the attacker host)',
+              kind: 'note',
+              content: `${chainText}\n${proofText}`,
+            },
+          ],
+          tags: ['redirect', 'open-redirect', 'destination-validated'],
+        });
+        break;
       } catch {
         /* ignore */
       }

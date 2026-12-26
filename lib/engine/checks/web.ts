@@ -80,7 +80,9 @@ export const headersModule: CheckModule = {
           : 'Framing is restricted by X-Frame-Options.';
       const cspText = r.hasCsp
         ? `A Content-Security-Policy header is present${r.cspFrameAncestors ? ' (it only contains frame-ancestors or a frame-ancestors directive)' : ''}.`
-        : 'No Content-Security-Policy header is present (a CSP containing only frame-ancestors would count as a CSP).';
+        : r.cspReportOnly
+          ? 'No enforced Content-Security-Policy header is present — only Content-Security-Policy-Report-Only is set, which reports violations but does not block anything (a CSP containing only frame-ancestors would count as a CSP).'
+          : 'No Content-Security-Policy header is present (a CSP containing only frame-ancestors would count as a CSP).';
       const hygieneText = r.hygieneMissing.length
         ? ` Also absent (hygiene only): ${r.hygieneMissing.join(', ')}.`
         : '';
@@ -118,7 +120,7 @@ export const headersModule: CheckModule = {
           {
             label: 'Header evaluation',
             kind: 'note',
-            content: `missing core: ${r.coreMissing.join(', ') || 'none'}\nmissing hygiene: ${r.hygieneMissing.join(', ') || 'none'}\nCSP present: ${r.hasCsp}\nframe-ancestors: ${r.cspFrameAncestors || '(none)'}\nframable: ${r.framable}\n${sampleMetadataLine(sample)}`,
+            content: `missing core: ${r.coreMissing.join(', ') || 'none'}\nmissing hygiene: ${r.hygieneMissing.join(', ') || 'none'}\nCSP present: ${r.hasCsp}\nCSP report-only present: ${r.cspReportOnly}\nframe-ancestors: ${r.cspFrameAncestors || '(none)'}\nframable: ${r.framable}\n${sampleMetadataLine(sample)}`,
           },
         ],
         tags: ['headers', ...(r.framable ? ['framable', 'clickjacking'] : []), ...(!r.hasCsp ? ['no-csp'] : [])],

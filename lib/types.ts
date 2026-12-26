@@ -147,6 +147,21 @@ export interface FindingFingerprint {
   bodyLength?: number;
 }
 
+export interface HypothesisCheckItem {
+  name: string;
+  status: 'passed' | 'failed' | 'unverified';
+  evidence?: string;
+}
+
+/** Outcome of the hypothesis prover: tries to prove, refute or mark unverified each hypothesis. */
+export interface HypothesisProof {
+  at: string;
+  status: 'proven' | 'refuted' | 'unverified';
+  method: string;
+  note: string;
+  checks: HypothesisCheckItem[];
+}
+
 export type Confidence = 'low' | 'medium' | 'high' | 'confirmed';
 
 export interface Finding {
@@ -192,6 +207,8 @@ export interface Finding {
   duplicateCheck?: 'searched' | 'match' | 'no-match';
   /** Stored primary sample fingerprint used by re-verification (unique content marker + body hash). */
   fingerprint?: FindingFingerprint;
+  /** Hypothesis prover outcome (proven / refuted / unverified) with the checks that were attempted. */
+  hypothesisCheck?: HypothesisProof;
   evidence: Evidence[];
   tags: string[];
   status: 'open' | 'triaged' | 'false-positive' | 'accepted' | 'fixed';
